@@ -53,3 +53,37 @@ export function extractYouTubeId(input) {
   if (['shorts', 'embed', 'live', 'v'].includes(parts[0]) && parts[1]) return parts[1];
   return null;
 }
+
+function xHost(hostname) {
+  const host = String(hostname || '').replace(/^(www|mobile)\./, '').toLowerCase();
+  return host === 'x.com' || host === 'twitter.com';
+}
+
+/** Post (status) id from an x.com / twitter.com link, or null. */
+export function extractXStatusId(input) {
+  const url = parseVideoUrl(input);
+  if (!url) return null;
+  const parsed = new URL(url);
+  if (!xHost(parsed.hostname)) return null;
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  const at = parts.indexOf('status');
+  const id = at >= 0 ? parts[at + 1] : null;
+  return id && /^\d+$/.test(id) ? id : null;
+}
+
+export function isXUrl(input) {
+  return extractXStatusId(input) != null;
+}
+
+/**
+ * Links the desktop app downloads with yt-dlp before playing.
+ * Returns { source: 'youtube' | 'x', id } or null.
+ */
+export function downloadableClip(input) {
+  if (isYouTubeUrl(input)) {
+    const id = extractYouTubeId(input);
+    return id ? { source: 'youtube', id } : { source: 'youtube', id: null };
+  }
+  const xId = extractXStatusId(input);
+  return xId ? { source: 'x', id: xId } : null;
+}

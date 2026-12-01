@@ -4,7 +4,7 @@ import {
   releaseObjectUrl,
   releaseAllObjectUrls,
 } from '../utils/storage';
-import { isYouTubeUrl, parseVideoUrl } from '../utils/url';
+import { downloadableClip, parseVideoUrl } from '../utils/url';
 
 /**
  * Owns the left/right video sources. Keeps both the playable URL (object URL
@@ -45,16 +45,18 @@ export function useVideoSources({ onClear } = {}) {
   /**
    * Accepts a raw URL string from the parent (which owns the prompt UI) and
    * returns either an error string (caller surfaces it) or null on success.
-   * YouTube URLs are downloaded by the desktop app, then loaded as a local file.
+   * YouTube and X URLs are downloaded by the desktop app, then loaded as a local file.
    */
   const uploadUrl = useCallback(async (side, raw) => {
     const url = parseVideoUrl(raw);
     if (!url) return { error: 'Not a valid http(s) video URL.' };
 
-    if (isYouTubeUrl(url)) {
+    const clip = downloadableClip(url);
+    if (clip) {
+      const label = clip.source === 'x' ? 'X' : 'YouTube';
       const desktop = typeof window !== 'undefined' ? window.swingstrDesktop : null;
       if (!desktop?.downloadYouTube) {
-        return { error: 'YouTube links only work in the Swingstr desktop app.' };
+        return { error: `${label} links only work in the Swingstr desktop app.` };
       }
       try {
         const result = await desktop.downloadYouTube(url);
@@ -64,7 +66,7 @@ export function useVideoSources({ onClear } = {}) {
         const blob = await res.blob();
         const file = new File(
           [blob],
-          result.fileName || 'youtube.mp4',
+          result.fileName || `${clip.source}.mp4`,
           { type: blob.type || 'video/mp4' }
         );
         releaseObjectUrl(`video:${side}`);
@@ -72,7 +74,7 @@ export function useVideoSources({ onClear } = {}) {
         setSource(side, objectUrl, file);
         return null;
       } catch (err) {
-        return { error: err?.message || "Couldn't download that YouTube clip." };
+        return { error: err?.message || `Couldn't download that ${label} clip.` };
       }
     }
 
