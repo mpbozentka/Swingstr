@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, unlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { isYouTubeUrl, extractYouTubeId } from '../src/utils/url.js'
+import { isYouTubeUrl, downloadableClip } from '../src/utils/url.js'
 
 // uv/pipx installs land here. Apps opened from Finder don't get it on PATH.
 const USER_BIN = path.join(os.homedir(), '.local', 'bin')
@@ -80,16 +80,18 @@ export function cancelYouTubeDownload() {
 }
 
 export function downloadYouTubeClip({ url, outDir, onProgress }) {
-  if (!isYouTubeUrl(url)) {
-    return Promise.resolve({ error: 'Not a YouTube URL.' })
+  const clip = downloadableClip(url)
+  if (!clip) {
+    return Promise.resolve({ error: 'Not a YouTube or X video link.' })
   }
+  const label = clip.source === 'x' ? 'X' : 'YouTube'
 
   const ytDlp = findBinary(YT_DLP_CANDIDATES, 'yt-dlp')
   if (ytDlp !== 'yt-dlp' && !existsSync(ytDlp)) {
-    return Promise.resolve({ error: 'yt-dlp is not installed. Swingstr uses it to pull YouTube clips.' })
+    return Promise.resolve({ error: 'yt-dlp is not installed. Swingstr uses it to pull YouTube and X clips.' })
   }
 
-  const videoId = extractYouTubeId(url)
+  const videoId = clip.id
   const existing = findExistingClip(outDir, videoId)
   if (existing) {
     onProgress?.({ percent: 100, status: 'Already downloaded' })
@@ -110,14 +112,18 @@ export function downloadYouTubeClip({ url, outDir, onProgress }) {
     '--match-filter', '!is_live',
     '--merge-output-format', 'mp4',
     '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
-    '-o', path.join(outDir, '%(id)s.%(ext)s'),
+    // X media ids differ from the post id in the link, so name X clips by
+    // post id to make re-pasting the same link hit the cache. A post with
+    // several videos downloads its first one.
+    '-o', path.join(outDir, clip.source === 'x' ? `${clip.id}.%(ext)s` : '%(id)s.%(ext)s'),
+    ...(clip.source === 'x' ? ['--playlist-items', '1'] : []),
     url,
   ]
   if (ffmpeg && existsSync(ffmpeg)) {
     args.unshift('--ffmpeg-location', ffmpeg)
   }
 
-  onProgress?.({ percent: 0, status: 'Starting YouTube download' })
+  onProgress?.({ percent: 0, status: `Starting ${label} download` })
 
   return new Promise((resolve) => {
     const child = spawn(ytDlp, args, {
@@ -156,10 +162,10 @@ export function downloadYouTubeClip({ url, outDir, onProgress }) {
     child.on('error', (err) => {
       current = null
       if (err.code === 'ENOENT') {
-        resolve({ error: 'yt-dlp is not installed. Swingstr uses it to pull YouTube clips.' })
+        resolve({ error: 'yt-dlp is not installed. Swingstr uses it to pull YouTube and X clips.' })
         return
       }
-      resolve({ error: err.message || "Couldn't start the YouTube download." })
+      resolve({ error: err.message || `Couldn't start the ${label} download.` })
     })
 
     child.on('close', (code) => {
@@ -186,7 +192,7 @@ export function downloadYouTubeClip({ url, outDir, onProgress }) {
         .pop()
 
       resolve({
-        error: detail || `YouTube download failed (code ${code}).`,
+        error: detail || `${label} download failed (code ${code}).`,
       })
     })
   })

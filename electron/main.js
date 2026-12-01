@@ -6,6 +6,7 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cancelYouTubeDownload, downloadYouTubeClip } from './youtube.js'
+import { isXUrl } from '../src/utils/url.js'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { saveExportOutput } from './exportOutput.mjs'
@@ -50,6 +51,10 @@ function videosDir() {
 
 function youtubeDir() {
   return path.join(libraryDir(), 'youtube')
+}
+
+function xDir() {
+  return path.join(libraryDir(), 'x')
 }
 
 function studentsPath() {
@@ -110,6 +115,7 @@ async function findVideoFiles(videoId) {
 function ensureLibrarySync() {
   mkdirSync(videosDir(), { recursive: true })
   mkdirSync(youtubeDir(), { recursive: true })
+  mkdirSync(xDir(), { recursive: true })
   const readme = path.join(libraryDir(), 'README.txt')
   if (!existsSync(readme)) {
     writeFileSync(
@@ -120,6 +126,7 @@ function ensureLibrarySync() {
         'students.json  — student names, notes, and saved-video list',
         'videos/        — swing videos, in a folder per student',
         'youtube/       — clips pulled from YouTube URLs',
+        'x/             — clips pulled from X (Twitter) posts',
         '',
         'This folder is created and used by the Swingstr desktop app.',
         'Deleting files here removes them from Swingstr.',
@@ -427,16 +434,17 @@ function registerIpc() {
 
   ipcMain.handle('download-youtube', async (event, url) => {
     ensureLibrarySync()
+    const folder = isXUrl(url) ? 'x' : 'youtube'
     const result = await downloadYouTubeClip({
       url,
-      outDir: youtubeDir(),
+      outDir: folder === 'x' ? xDir() : youtubeDir(),
       onProgress: (data) => {
         if (!event.sender.isDestroyed()) event.sender.send('youtube-progress', data)
       },
     })
     if (result?.error) return { error: result.error }
     return {
-      playUrl: `http://127.0.0.1:${PORT}/_library/youtube/${encodeURIComponent(result.fileName)}`,
+      playUrl: `http://127.0.0.1:${PORT}/_library/${folder}/${encodeURIComponent(result.fileName)}`,
       fileName: result.fileName,
     }
   })

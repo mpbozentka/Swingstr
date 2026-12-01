@@ -82,7 +82,7 @@ function UrlPromptBody({ onSubmit, onClose }) {
           ref={inputRef}
           type="url"
           inputMode="url"
-          placeholder="YouTube link or https://example.com/video.mp4"
+          placeholder="YouTube or X link, or https://example.com/video.mp4"
           value={value}
           disabled={busy}
           onChange={(e) => { setValue(e.target.value); setError(null); }}
@@ -99,12 +99,12 @@ function UrlPromptBody({ onSubmit, onClose }) {
               />
             </div>
             <p className="text-[11px] text-gray-400 mt-1">
-              {progress?.status || 'Downloading from YouTube…'}
+              {progress?.status || 'Downloading clip…'}
             </p>
           </div>
         )}
         <p className="text-[11px] text-gray-500 mb-4">
-          YouTube links download into Swingstr Library, then play. Direct mp4/mov URLs still work.
+          YouTube and X links download into Swingstr Library, then play. Direct mp4/mov URLs still work.
         </p>
         <div className="flex gap-2 justify-end">
           <button
