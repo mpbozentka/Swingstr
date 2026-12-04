@@ -24,9 +24,16 @@ export function paintExportFrame(ctx, plan, videos, mapped, frames) {
     const scale = pane.framing.fit === 'crop' ? Math.max(box.w / sw, box.h / sh) : Math.min(box.w / sw, box.h / sh);
     const rect = { x: box.x + (box.w - sw * scale) / 2 - c.x * video.videoWidth * scale, y: box.y + (box.h - sh * scale) / 2 - c.y * video.videoHeight * scale, w: video.videoWidth * scale, h: video.videoHeight * scale };
     ctx.save(); ctx.beginPath(); ctx.rect(box.x, box.y, box.w, box.h); ctx.clip();
+    // A mirrored pane exports flipped, as it looks on screen. The crop is in
+    // source coordinates and centred in the box, so flipping about the box's
+    // centre keeps the same region in view. Drawings move with the picture.
+    const axis = pane.mirrored ? box.x + box.w / 2 : null;
+    if (axis != null) { ctx.save(); ctx.translate(2 * axis, 0); ctx.scale(-1, 1); }
     ctx.drawImage(video, rect.x, rect.y, rect.w, rect.h);
+    if (axis != null) ctx.restore();
+    const place = ({ x, y }) => { const px = rect.x + x * rect.w; return { x: axis != null ? 2 * axis - px : px, y: rect.y + y * rect.h }; };
     if (plan.annotations === 'annotated') for (const shape of pane.drawings) {
-      if (annotationVisible(shape, { time: mapped[i].time, frame: frames[i], markers: pane.markers })) renderShape(ctx, mapShape(shape, ({ x, y }) => ({ x: rect.x + x * rect.w, y: rect.y + y * rect.h })), { zoomLevel: 1, video, videoRect: rect });
+      if (annotationVisible(shape, { time: mapped[i].time, frame: frames[i], markers: pane.markers })) renderShape(ctx, mapShape(shape, place), { zoomLevel: 1, video, videoRect: rect, mirrorAxis: axis });
     }
     ctx.font = 'bold 32px sans-serif'; ctx.textBaseline = 'top';
     const label = [plan.paneLabels[pane.side], mapped[i].held ? 'Held' : ''].filter(Boolean).join(' • ');

@@ -6,7 +6,7 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from 'react';
-import { Upload, X, Globe, HardDrive } from 'lucide-react';
+import { Upload, X, Globe, HardDrive, FlipHorizontal2 } from 'lucide-react';
 import { renderShape } from '../utils/shapeRenderer';
 import { shapeFromCommand, shapeToVideo, mapShape } from '../utils/controlShapes';
 import { annotationVisible, validateVisibility } from '../utils/annotationTiming';
@@ -56,9 +56,15 @@ const VideoCanvas = forwardRef(
     // The scope picker was removed on 2026-10-27, so nothing can narrow it.
     const drawingScope = { kind: 'all' };
     const [scopeError, setScopeError] = useState('');
+    // Mirror flips the picture left/right for viewing only, so a lefty can be
+    // compared with a righty. The file is never touched. Drawings stay stored
+    // in the source's own coordinates and are flipped on the way to the
+    // screen, so they stick to the body whichever way the video faces.
+    const [mirrored, setMirrored] = useState(false);
+    const flipX = ({ x, y }) => ({ x: 1 - x, y });
     const currentRect = () => computeVideoRect(videoRef.current, containerRef.current);
-    const displayed = (shape) => shape.coordinates === 'source' ? mapShape(shape, ({ x, y }) => { const r = currentRect(); return { x: r.x + x * r.w, y: r.y + y * r.h }; }) : shape;
-    const canonical = (shape) => ({ ...shapeToVideo(shape, currentRect()), coordinates: 'source' });
+    const displayed = (shape) => shape.coordinates === 'source' ? mapShape(shape, ({ x, y }) => { const r = currentRect(); return { x: r.x + (mirrored ? 1 - x : x) * r.w, y: r.y + y * r.h }; }) : shape;
+    const canonical = (shape) => { const s = shapeToVideo(shape, currentRect()); return { ...(mirrored ? mapShape(s, flipX) : s), coordinates: 'source' }; };
     const eligible = (shape) => annotationVisible(shape, { time: videoRef.current?.currentTime ?? 0, frame: frameRef.current, markers });
     const currentVisibility = () => drawingScope.kind === 'frame' ? { kind: 'frame', mediaTime: frameRef.current?.mediaTime } : { ...drawingScope };
     const metadata = () => ({ id: newId(), sourceId, visibility: currentVisibility(), showAngleLabel: false });
@@ -117,7 +123,7 @@ const VideoCanvas = forwardRef(
 
     useEffect(() => {
       sourceRef.current = src;
-      shapesRef.current = []; setShapes([]); frameRef.current = null;
+      shapesRef.current = []; setShapes([]); frameRef.current = null; setMirrored(false);
       setSelectedIndex(-1); setPoints([]); setCurrentShape(null);
       const video = videoRef.current;
       if (!video?.requestVideoFrameCallback) return undefined;
@@ -148,7 +154,7 @@ const VideoCanvas = forwardRef(
     const pendingAnglePoints = () => {
       if (tool !== 'angle' || !points.length || !containerRef.current) return [];
       const r = computeVideoRect(videoRef.current, containerRef.current);
-      return points.map((p) => ({ x: (p.x - r.x) / r.w, y: (p.y - r.y) / r.h }));
+      return points.map((p) => { const x = (p.x - r.x) / r.w; return { x: mirrored ? 1 - x : x, y: (p.y - r.y) / r.h }; });
     };
 
     /**
@@ -193,7 +199,9 @@ const VideoCanvas = forwardRef(
       if (x1 <= x0 || y1 <= y0) return full;
       const round = (n) => Math.round(n * 10000) / 10000;
       const x = round((x0 - r.x) / r.w), y = round((y0 - r.y) / r.h);
-      return { x, y, w: Math.min(1 - x, round((x1 - x0) / r.w)), h: Math.min(1 - y, round((y1 - y0) / r.h)) };
+      const w = Math.min(1 - x, round((x1 - x0) / r.w));
+      // Mirrored, the left of the screen is the right of the source.
+      return { x: mirrored ? Math.max(0, round(1 - x - w)) : x, y, w, h: Math.min(1 - y, round((y1 - y0) / r.h)) };
     };
 
     const takeSnapshot = (async () => {
@@ -263,6 +271,7 @@ const VideoCanvas = forwardRef(
         ctx.translate(cw / 2, ch / 2);
         ctx.scale(zoomLevel, zoomLevel);
         ctx.translate(-cw / 2, -ch / 2);
+        if (mirrored) { ctx.translate(cw, 0); ctx.scale(-1, 1); }
         try {
           ctx.drawImage(vid, r.x, r.y, r.w, r.h);
         } catch (e) {
@@ -272,7 +281,7 @@ const VideoCanvas = forwardRef(
       }
 
       // Overlay canvas is already sized to the container, so it maps 1:1.
-      shapesRef.current.filter(eligible).forEach((shape) => renderShape(ctx, displayed(shape), { zoomLevel: 1, video: vid, videoRect: computeVideoRect(vid, container) }));
+      shapesRef.current.filter(eligible).forEach((shape) => renderShape(ctx, displayed(shape), { zoomLevel: 1, video: vid, videoRect: computeVideoRect(vid, container), mirrorAxis: mirrored ? cw / 2 : null }));
       ctx.restore();
     });
 
@@ -289,11 +298,15 @@ const VideoCanvas = forwardRef(
         const sx = c.x * vid.videoWidth, sy = c.y * vid.videoHeight;
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(c.w * vid.videoWidth)); canvas.height = Math.max(1, Math.round(c.h * vid.videoHeight));
-        canvas.getContext('2d').drawImage(vid, sx, sy, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
-        return { canvas, shapes: shapesRef.current.filter((shape) => annotationVisible(shape, { time, frame, markers })).map((shape) => mapShape(shape, ({ x, y }) => ({ x: x * vid.videoWidth - sx, y: y * vid.videoHeight - sy }))), videoRect: { x: 0, y: 0, w: canvas.width, h: canvas.height } };
+        const cctx = canvas.getContext('2d');
+        // Stills of a mirrored pane come out flipped, matching the screen.
+        if (mirrored) { cctx.translate(canvas.width, 0); cctx.scale(-1, 1); }
+        cctx.drawImage(vid, sx, sy, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+        const place = ({ x, y }) => { const px = x * vid.videoWidth - sx; return { x: mirrored ? canvas.width - px : px, y: y * vid.videoHeight - sy }; };
+        return { canvas, shapes: shapesRef.current.filter((shape) => annotationVisible(shape, { time, frame, markers })).map((shape) => mapShape(shape, place)), videoRect: { x: 0, y: 0, w: canvas.width, h: canvas.height } };
       } finally { releaseVideo(vid); }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- getViewCrop reads current zoom/pan each render
-    }, [src, markers, zoomLevel, panX, panY]);
+    }, [src, markers, zoomLevel, panX, panY, mirrored]);
 
     // Agent stills. Crop is normalized to the whole video; grid labels use the
     // same coordinates draw_shape takes.
@@ -406,6 +419,9 @@ const VideoCanvas = forwardRef(
           setSelectedIndex(-1);
           draggingHandle.current = null;
         },
+        isMirrored: () => mirrored,
+        setMirrored: (on) => setMirrored(Boolean(on)),
+        toggleMirror: () => { if (src) setMirrored((on) => !on); },
         clearShapes: () => {
           shapesRef.current = [];
           setShapes([]);
@@ -443,6 +459,8 @@ const VideoCanvas = forwardRef(
             width: video?.videoWidth ?? 0,
             height: video?.videoHeight ?? 0,
             viewCrop: getViewCrop(),
+            // Display only: drawings and coordinates stay in the unflipped source.
+            mirrored,
             drawings: rect ? shapesRef.current.map((shape, index) => ({ index, ...shape })) : [],
             pendingDrawing: pendingAnglePoints().length
               ? { type: 'angle', points: pendingAnglePoints(), needed: 3, coordinates: 'source' }
@@ -559,6 +577,7 @@ const VideoCanvas = forwardRef(
           zoomLevel,
           video: vid,
           videoRect,
+          mirrorAxis: mirrored ? container.clientWidth / 2 : null,
         })
       );
       if (currentShape) {
@@ -939,7 +958,7 @@ const VideoCanvas = forwardRef(
                 src={src}
                 crossOrigin="anonymous"
                 style={{
-                  transform: `translate(${panX}px, ${panY}px) scale(${zoomLevel})`,
+                  transform: `translate(${panX}px, ${panY}px) scale(${zoomLevel})${mirrored ? ' scaleX(-1)' : ''}`,
                 }}
                 className="w-full h-full object-contain pointer-events-none"
                 playsInline
@@ -954,6 +973,20 @@ const VideoCanvas = forwardRef(
                 ref={canvasRef}
                 className="absolute inset-0 w-full h-full"
               />
+              <button
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMirrored((on) => !on);
+                }}
+                className={`mirror-toggle absolute top-16 right-4 z-50 h-9 flex items-center gap-1.5 px-2.5 rounded-full text-xs font-semibold transition-colors ${mirrored ? 'bg-purple-600 text-white border border-purple-300/50' : 'bg-black/50 hover:bg-black/70 text-white'}`}
+                title={mirrored ? 'Mirrored for viewing — click to show as filmed (M)' : 'Mirror left/right for viewing (M)'}
+                aria-label="Mirror video"
+                aria-pressed={mirrored}
+              >
+                <FlipHorizontal2 size={18} />
+                {mirrored && <span>Mirrored</span>}
+              </button>
               <button
                 onClick={(e) => {
                   e.stopPropagation();

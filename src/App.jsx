@@ -559,6 +559,13 @@ export default function Swingstr() {
         if (!e.repeat) togglePlay();
         return;
       }
+      // M mirrors the active pane left/right (viewing only).
+      if (e.code === 'KeyM' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.repeat) return;
+        e.preventDefault();
+        (activeScreen === 'right' ? rightRef : leftRef).current?.toggleMirror();
+        return;
+      }
       // Block setting/jumping on auto-repeat to avoid spamming the decoder
       // (#9). Plain-arrow seeks above still respond to repeat.
       if (e.repeat) return;
