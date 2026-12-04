@@ -69,7 +69,20 @@ Open http://localhost:5173.
 
 To review a swing on the website, choose **Upload File** or drag a compatible video onto a pane. Use single or split screen, select a drawing tool, and use the bottom playback controls. Open **Show editing tools** for segment selection and comparison alignment. Use **Export swing sequence or video clip** to download the result. Supported video codecs and recording formats depend on the browser.
 
-For optional Google Drive access, copy `.env.example` to `.env`, set your own `VITE_GOOGLE_CLIENT_ID`, and configure its allowed origins in Google Cloud. Basic local-file analysis does not require Google sign-in. Do not commit credentials or private clips.
+### Optional: Google Drive
+
+Basic local-file analysis needs no account or keys. To open videos from your own Google Drive:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Google Drive API**.
+2. Under **APIs & Services → Credentials**, create an **OAuth client ID** of type *Web application*.
+3. Add `http://localhost:5173` (and your own deployed URL, if any) to **Authorized JavaScript origins**.
+4. Copy `.env.example` to `.env` and set `VITE_GOOGLE_CLIENT_ID` to your client ID, then restart `npm run dev`.
+
+The Drive button stays hidden until a client ID is set. `.env` is gitignored; never commit credentials or private clips.
+
+### Optional: YouTube and X links (desktop app)
+
+Pasting a YouTube or X link in the desktop app needs [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and `ffmpeg` installed, for example with Homebrew on macOS: `brew install yt-dlp ffmpeg`.
 
 For the desktop app, build the renderer and launch Electron:
 
@@ -77,7 +90,7 @@ For the desktop app, build the renderer and launch Electron:
 npm run desktop:build
 ```
 
-`desktop:build` builds `dist/` and opens Electron; it does not create a packaged installer. `npm run desktop` opens Electron using the existing build.
+`desktop:build` builds `dist/` and opens Electron; it does not create a packaged installer. `npm run desktop` opens Electron using the existing build. On macOS, `scripts/install-desktop-app.sh` creates a clickable `Swingstr.app` on your Desktop that launches this checkout. The desktop app is developed and tested on macOS.
 
 ### Scripts
 - `npm run dev` — start the dev server
@@ -279,6 +292,6 @@ Exports never publish automatically.
 
 ## License
 
-No open-source license has been chosen yet, so all rights are reserved. You're welcome to read the code and try the live site; please ask before reusing it.
+Swingstr is open source under the [MIT License](LICENSE). You're free to use, change and share it, including for your own coaching business; keep the copyright notice with any copies.
 
 Built with 💜 by a Golf Pro & Bitcoin Maxi.
