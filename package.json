@@ -11,7 +11,7 @@
     "type": "git",
     "url": "https://github.com/mpbozentka/Swingstr.git"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
