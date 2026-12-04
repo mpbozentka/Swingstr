@@ -14,7 +14,8 @@ This release is for manual video review. Automatic body tracking, skeletons, 3D 
 - **Split-Screen Comparison** — compare two swings side-by-side (Student vs. Pro).
 - **Synchronized Playback** — link videos and play, pause, and scrub together. A drift-correction loop keeps them tempo-locked during play (no manual re-syncing every few seconds).
 - **Sync Points** — set a per-video reference frame (e.g. impact) and the linked playback offsets the right video to keep the two events aligned.
-- **Precision Control** — time-based stepping (0.05s, not exact decoded-frame indexing), variable playback speed (0.25x–2.0x), and independent zooming/panning per screen.
+- **Precision Control** — step exactly one frame at a time (the scrubber shows time and frame number), variable playback speed (0.25x–2.0x), and independent zooming/panning per screen.
+- **Mirror View** — press **M** to flip the active pane left/right, so a left-hander can be compared with a right-hander. Drawings stay attached to the body and exports match the screen; the video file is never changed.
 - **Global Scrubber** — full-width timeline for navigation that doesn't obscure the video.
 
 ### ✏️ Telestration Suite
@@ -25,21 +26,30 @@ This release is for manual video review. Automatic body tracking, skeletons, 3D 
 - Editing and comparison setup controls are hidden by default behind **Show editing tools**. Drawing and playback controls remain available. The floating drawing-scope/settings bar is not overlaid on the video.
 - **Selection & Edit** — click any shape to select; drag handles to reshape; click empty space to deselect.
 
+### 🔗 Video Sources
+- Upload or drag in a local video, or stream from Google Drive (optional sign-in).
+- **Desktop app:** paste a YouTube or X (Twitter) post link and Swingstr downloads it with `yt-dlp` into the library, reusing the clip if the same link is pasted again.
+
 ### 🗂️ Student Library (desktop only)
 - Profile management — create, edit, delete student profiles.
 - **Persistent Video Locker** — native desktop storage under `~/Documents/Swingstr Library`, with saved videos that can be reopened from a student’s page. The website hides the student library and disables saving.
 - Auto-saving Coach's Notes (debounced).
+- Each saved swing keeps its checkpoints, drawings and notes.
 
 ### 🎯 Swing Sequence Export
 - Generate a 5/8/10-frame strip (single video) or grid (both videos compared).
 - Use evenly-spaced frames or your set markers as the source.
 - Annotations are mapped through the letterbox so they land on the right pixel even when the video aspect ratio differs from the cell.
 
+### 📸 Screenshot Export
+- Save the paused frame straight from the video, with or without drawings and without playback controls.
+- Match the video or choose 9:16, 4:5, 1:1 or 16:9 with fit or fill framing, an optional title, and PNG or JPEG output.
+
 ### 💻 Modern Tech Stack
 - **Framework:** React 19 + Vite
 - **Styling:** Tailwind CSS (dark mode optimized)
 - **Icons:** Lucide React
-- **Desktop storage:** native filesystem library; browser video/library writes are disabled on the website
+- **Desktop:** Electron with a native filesystem library; browser video/library writes are disabled on the website
 
 ## 🛠️ Getting Started
 
@@ -83,7 +93,8 @@ npm run desktop:build
 | Action | Shortcut |
 | --- | --- |
 | Play / Pause | Space |
-| Seek forward / backward by 0.05 seconds | → / ← |
+| Step forward / backward one frame | → / ← |
+| Mirror the active pane | M |
 | Set checkpoint at current time | Hold P + 1..0 (1 = P1/Address … 0 = P10/Finish) |
 | Jump to checkpoint | 1..0 |
 | Previous / next checkpoint | P + ← / →, or < / > |
@@ -96,51 +107,33 @@ npm run desktop:build
 
 ```
 Swingstr/
-├── public/
-│   ├── swingstr-logo.jpg     # Header logo
-│   └── swingstr-icon.jpg     # Favicon (256x256)
+├── public/              # Logo, favicon and app icons
 ├── src/
-│   ├── App.jsx               # Top-level state and routing
-│   ├── main.jsx              # React entry point
-│   ├── index.css             # Tailwind directives + global styles
-│   ├── types.js              # Shared JSDoc typedefs
-│   ├── components/
-│   │   ├── AnalyzerView.jsx  # Main analysis layout (header/main/footer)
-│   │   ├── ScreenPane.jsx    # One half of the split view
-│   │   ├── VideoCanvas.jsx   # Video + drawing overlay + pointer handlers
-│   │   ├── Timeline.jsx      # Playback and P1–P10 checkpoint controls
-│   │   ├── StudentLibrary.jsx
-│   │   ├── ExportModal.jsx    # Image sequences and video-export entry
-│   │   ├── SocialExport.jsx   # Video recipe and recording UI
-│   │   ├── SwingWorkflowControls.jsx
-│   │   ├── SaveModal.jsx
-│   │   ├── EditStudentModal.jsx
-│   │   ├── ConfirmDialog.jsx
-│   │   ├── UrlPromptModal.jsx
-│   │   ├── Toast.jsx
-│   │   ├── ToolMenu.jsx
-│   │   ├── StyleMenu.jsx
-│   │   ├── SpeedMenu.jsx
-│   │   └── ui/Button.jsx     # Reusable button primitives
-│   ├── hooks/
-│   │   ├── useVideoSources.js
-│   │   ├── useMarkers.js
-│   │   └── useDebouncedEffect.js
-│   ├── utils/
-│   │   ├── storage.js                 # Desktop library + website write guards
-│   │   ├── url.js                     # Video URL validation
-│   │   ├── shapeRenderer.js           # Canvas drawing for all shape types
-│   │   ├── shapeEditing.js            # Hit-testing and handle math
-│   │   └── swingSequenceExport.js     # Multi-frame grid composition
-│   └── constants/
-│       └── markers.js
-├── index.html
-├── vite.config.js
-├── tailwind.config.js
-└── package.json
+│   ├── App.jsx          # Top-level state, keyboard shortcuts and routing
+│   ├── components/      # Analyzer layout, panes, video canvas, timeline,
+│   │                    # library, export, screenshot and dialog components
+│   ├── hooks/           # Video sources, markers, frame rate, Google Drive,
+│   │                    # swing workflow and desktop control bridge
+│   ├── utils/           # Storage, drawing/hit-testing, export planning,
+│   │                    # decoded-frame helpers and URL validation
+│   └── constants/       # P1–P10 checkpoint definitions
+├── electron/            # Desktop app (main process, preload, exports, yt-dlp)
+├── mcp/                 # Local MCP server for agent control of the desktop app
+├── scripts/             # Desktop install helper
+├── tests/               # Node regression tests (`npm test`)
+└── index.html, vite.config.js, tailwind.config.js, package.json
 ```
 
-## Production deployment and privacy
+## 🔒 Privacy
+
+Swingstr is built so student data never leaves the coach's device unless the coach exports or shares it.
+
+- The website analyzes videos in the browser. Nothing is uploaded to a Swingstr server, and the website does not save videos or student records.
+- The desktop app keeps student profiles, notes and saved swings in `~/Documents/Swingstr Library` on your own computer.
+- Google Drive access is optional and uses your own OAuth client ID from `.env`, which is never committed.
+- This repository contains no student videos, names or records. `.gitignore` and `.vercelignore` exclude video files, `students.json` and the local library, so please keep it that way in pull requests.
+
+## Production deployment
 
 The normal site's Vercel project is `swingstr`, linked to `mpbozentka/Swingstr` on GitHub. Production uses `main`, runs `npm run build`, and serves `dist/` at [swingstr.vercel.app](https://swingstr.vercel.app). Verify the deployment's commit and Ready status after pushing; do not deploy the separate experimental branch or a checkout containing its uncommitted changes.
 
@@ -166,7 +159,9 @@ Reload Codex's MCP connections, or restart Codex if the tools do not appear.
 Swingstr must be running when a tool is called. The connection uses the
 standard [Codex MCP configuration](https://developers.openai.com/codex/mcp).
 
-Available tools: `get_state`, `get_frame`, `list_swings`, `open_swing`,
+Available tools: `get_state`, `get_frame`, `get_frames` (contact sheet of up to
+24 moments), `list_swings`, `open_swing`, `save_annotations`, `load_annotations`,
+`save_template`, `list_templates`, `apply_template`,
 `load_video`, `save_swing`, `create_student`, `update_student`, `get_student`,
 `playback`, `select_tool`, `set_style`, `configure_view`, `draw_shape`, and
 `update_shape`. `list_swings` returns IDs, student names and clip labels;
@@ -197,7 +192,7 @@ Frame stepping uses `frames / fps` seconds (30 fps by default), matching the
 app's time-based stepping rather than promising decoded frame indexing.
 Playback honors the app's active pane, linking and trim controls. Drawings
 pause their selected pane and remain temporary source-relative analysis overlays. MCP commands can request decoded-frame scope when supported, explicit ranges, or throughout-source visibility. Opening a
-saved swing clears that pane's drawings after the new video is ready.
+saved swing restores its saved checkpoints, drawings and notes.
 
 Run `npm test` for protocol, validation, coordinate mapping, drawing, export-plan, seek and storage regressions. The protocol test connects a real MCP client
 over stdio to an isolated socket; it never reads or edits the saved library.
@@ -281,5 +276,9 @@ Exports never publish automatically.
 - Voiceover recording (screen + microphone) for remote video lessons.
 - Pinch-to-zoom on touch.
 - Undo/Redo for shapes.
+
+## License
+
+No open-source license has been chosen yet, so all rights are reserved. You're welcome to read the code and try the live site; please ask before reusing it.
 
 Built with 💜 by a Golf Pro & Bitcoin Maxi.
