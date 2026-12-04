@@ -1,6 +1,8 @@
 /**
  * Shared shape rendering for live canvas and snapshot export.
- * Options: { zoomLevel, video?, videoRect? } — videoRect used for blur drawImage.
+ * Options: { zoomLevel, video?, videoRect?, mirrorAxis? } — videoRect used for
+ * blur drawImage. mirrorAxis is the x the video is flipped about when the pane
+ * is mirrored, so the blur shows the same flipped picture as the screen.
  */
 
 export function calculateAngle(p1, p2, p3) {
@@ -12,7 +14,7 @@ export function calculateAngle(p1, p2, p3) {
   return Math.round(angle);
 }
 
-export function renderShape(ctx, shape, { zoomLevel, video, videoRect, blurPx = 12 }) {
+export function renderShape(ctx, shape, { zoomLevel, video, videoRect, mirrorAxis = null, blurPx = 12 }) {
   ctx.save();
   ctx.strokeStyle = shape.color;
   ctx.lineWidth = shape.width / zoomLevel;
@@ -64,6 +66,7 @@ export function renderShape(ctx, shape, { zoomLevel, video, videoRect, blurPx = 
       ctx.filter = `blur(${blurPx}px)`;
       if (video && videoRect) {
         try {
+          if (mirrorAxis != null) { ctx.translate(2 * mirrorAxis, 0); ctx.scale(-1, 1); }
           ctx.drawImage(
             video,
             videoRect.x,
@@ -76,6 +79,7 @@ export function renderShape(ctx, shape, { zoomLevel, video, videoRect, blurPx = 
         }
       }
       ctx.filter = 'none';
+      if (mirrorAxis != null) { ctx.scale(-1, 1); ctx.translate(-2 * mirrorAxis, 0); }
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
       ctx.lineWidth = 1 / zoomLevel;
       ctx.stroke();
