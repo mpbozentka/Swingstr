@@ -2,30 +2,21 @@
 
 ---
 
-## AI / Hermes Integration
+## End-of-Lesson Workflow
 
-The goal: turn Swingstr into the single place where a lesson ends and everything downstream happens automatically — notes captured, email drafted, video saved, student record updated.
+The goal: make Swingstr the place where a lesson ends and the follow-up happens: notes captured, video saved, student record updated and a recap drafted.
 
 ### End-of-Lesson Flow
 - "End Lesson" button in the analyzer that kicks off a post-lesson workflow:
-  1. Prompt for lesson notes (text input, or pull from Apple Notes via Hermes)
-  2. Save the current video(s) to the student's Google Drive folder
-  3. Send notes + video reference to Hermes → get a draft recap email back
+  1. Prompt for lesson notes
+  2. Save the current video(s) to the student's library folder
+  3. Optionally hand notes + video reference to an external tool (for example via a webhook) to draft a recap email
   4. Review and approve the draft inside Swingstr
-  5. Send (or save as Gmail draft) without ever leaving the app
 - Everything attached to the student record automatically
-
-### Hermes Bridge
-- Hermes already has the lesson recap pipeline, student data, and email drafting
-- Swingstr has the video + real-time analysis
-- The bridge: a shared student ID / folder structure so both tools are looking at the same data
-- Could be as simple as a webhook — Swingstr posts `{ studentId, videoUrl, notes }` to a Hermes endpoint after a lesson
-- Or tighter: Swingstr reads existing Hermes student data so you're not managing two separate student lists
 
 ### In-App Notes
 - Simple lesson notes field that appears alongside the analyzer (not buried in the library)
 - Auto-timestamped, attached to the loaded video
-- Could pre-populate the Hermes recap draft
 
 ---
 
@@ -60,7 +51,7 @@ Students get their own view — they can watch their videos and use the analyzer
 
 ## Other Ideas
 
-- **Voice notes** — record a quick audio note during a lesson, auto-transcribed and sent to Hermes
+- **Voice notes** — record a quick audio note during a lesson, auto-transcribed and attached to the lesson
 - **Lesson history timeline** — visual timeline per student showing video thumbnails and recap dates
 - **Side-by-side progress comparison** — auto-load "first lesson" vs "latest lesson" for a student with one click
 - **Swing metrics overlay** — AI-detected tempo, hip turn, spine angle annotations (longer term)
