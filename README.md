@@ -314,6 +314,31 @@ Exports never publish automatically.
 - Pinch-to-zoom on touch.
 - Undo/Redo for shapes.
 
+## Sharing one library across Macs
+
+The desktop app keeps its library in `~/Documents/Swingstr Library` by default.
+To share it between Macs, put it in a synced folder:
+
+1. Install Google Drive for desktop (or turn on iCloud Drive) on each Mac.
+2. On the Mac with the library you want to keep, open Student Library and
+   click **Share across Macs…**, then pick a folder in Google Drive (for
+   example `My Drive`). Swingstr copies the library there as
+   `Swingstr Library`. The old folder in Documents is left as it was.
+3. Once it has synced, do the same on the other Mac and pick that
+   `Swingstr Library` folder. Swingstr joins it instead of copying.
+
+Student edits from the other Mac appear within a few seconds. If both Macs
+save at the same moment, the second one loads the newer library and asks you
+to redo the change rather than overwriting it.
+
+### Phone Inbox
+
+Clips placed in `Swingstr Library/Inbox` show up in the Student Library's
+Phone Inbox, newest first, and Swingstr shows a notice when one arrives.
+On iPhone: Share a video, choose **Drive**, and save it to the Inbox folder
+(or **Save to Files** for iCloud Drive). Saving an Inbox clip to a student
+files it under that student and moves the Inbox copy to the Trash.
+
 ## License
 
 Swingstr is open source under the [MIT License](LICENSE). You're free to use, change and share it, including for your own coaching business; keep the copyright notice with any copies.

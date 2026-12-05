@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld('swingstrDesktop', {
     return () => ipcRenderer.removeListener('control-command', listener)
   },
   libraryDir: () => ipcRenderer.sendSync('library-dir'),
+  libraryInfo: () => ipcRenderer.sendSync('library-info'),
+  libraryChangedSinceLoad: () => ipcRenderer.sendSync('library-changed-since-load'),
+  chooseLibraryLocation: () => ipcRenderer.invoke('choose-library-location'),
+  resetLibraryLocation: () => ipcRenderer.invoke('reset-library-location'),
+  listInbox: () => ipcRenderer.invoke('list-inbox'),
+  loadInboxVideo: (name) => ipcRenderer.invoke('load-inbox-video', name),
+  removeInboxVideo: (name) => ipcRenderer.invoke('remove-inbox-video', name),
   loadStudents: () => ipcRenderer.sendSync('load-students'),
   saveStudents: (payload) => ipcRenderer.invoke('save-students', payload),
   loadTemplates: () => ipcRenderer.invoke('load-templates'),

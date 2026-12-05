@@ -5,7 +5,10 @@ import Toast from './components/Toast';
 import UrlPromptModal from './components/UrlPromptModal';
 import { NEW_STUDENT } from './components/SaveModal';
 
-import { loadStudents, saveStudents, saveVideoBlob, loadVideoBlob, videoSavingEnabled, libraryLoadError } from './utils/storage';
+import {
+  loadStudents, saveStudents, saveVideoBlob, loadVideoBlob, videoSavingEnabled, libraryLoadError,
+  libraryChangedElsewhere, inboxAvailable, listInbox, loadInboxVideo, removeInboxVideo,
+} from './utils/storage';
 import { useDebouncedEffect } from './hooks/useDebouncedEffect';
 import { useVideoSources } from './hooks/useVideoSources';
 import useFrameRate from './hooks/useFrameRate';
@@ -112,6 +115,11 @@ export default function Swingstr() {
   const paneSwingRef = useRef({ left: null, right: null });
   const pendingSwingRef = useRef({ left: null, right: null });
   const paneSwing = useCallback((side) => paneSwingRef.current[side], []);
+  // Which phone Inbox clip each pane is showing, so saving it to a student
+  // can clear it from the Inbox. Same pending/current pattern as above.
+  const paneInboxRef = useRef({ left: null, right: null });
+  const pendingInboxRef = useRef({ left: null, right: null });
+  const [inbox, setInbox] = useState([]);
 
   // Opens a video saved on a student's page into the analyzer. Each record
   // type lives somewhere different: app storage, Google Drive, or a web link.
@@ -167,6 +175,8 @@ export default function Swingstr() {
     clearMarkers(side);
     paneSwingRef.current[side] = pendingSwingRef.current[side];
     pendingSwingRef.current[side] = null;
+    paneInboxRef.current[side] = pendingInboxRef.current[side];
+    pendingInboxRef.current[side] = null;
     const saved = pendingRestoreRef.current[side];
     if (!saved) return;
     pendingRestoreRef.current[side] = null;
@@ -211,12 +221,75 @@ export default function Swingstr() {
 
   // Debounced — every keystroke in a student's notes textarea would otherwise
   // serialize the whole CRM (#21).
+  // The list as last reloaded from disk, so that reload isn't written
+  // straight back out.
+  const fromDiskRef = useRef(null);
+  const reloadStudentsFromDisk = useCallback(() => {
+    const fresh = loadStudents();
+    fromDiskRef.current = fresh;
+    setStudents(fresh);
+  }, []);
+
   useDebouncedEffect(() => {
+    if (students === fromDiskRef.current) return;
     saveStudents(students).catch((err) => {
+      if (err.code === 'LIBRARY_CONFLICT') {
+        reloadStudentsFromDisk();
+        setToast({ message: 'Your other Mac updated the library at the same moment, so its version was loaded. Redo your last change if it is missing.', kind: 'error' });
+        return;
+      }
       console.error('[students] desktop library write failed', err);
       setToast({ message: "Couldn't save the student library. Your last change may be lost.", kind: 'error' });
     });
   }, [students], 300);
+
+  // Pick up changes the other Mac made through the shared library folder,
+  // and new clips arriving in the phone Inbox.
+  const knownInboxRef = useRef(null);
+  const refreshInbox = useCallback(async () => {
+    if (!inboxAvailable()) return;
+    try {
+      const items = await listInbox();
+      const names = new Set(items.map((item) => item.name));
+      if (knownInboxRef.current) {
+        const fresh = items.filter((item) => !knownInboxRef.current.has(item.name));
+        if (fresh.length) {
+          setToast({ message: fresh.length === 1 ? `New phone clip: ${fresh[0].name}. Open it from the Inbox.` : `${fresh.length} new phone clips in your Inbox.`, kind: 'info' });
+        }
+      }
+      knownInboxRef.current = names;
+      setInbox(items);
+    } catch (err) {
+      console.warn('[inbox] listing failed', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!videoSavingEnabled() || libraryError) return undefined;
+    refreshInbox();
+    const timer = setInterval(() => {
+      if (libraryChangedElsewhere()) reloadStudentsFromDisk();
+      refreshInbox();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [libraryError, refreshInbox, reloadStudentsFromDisk]);
+
+  const openInboxClip = useCallback(async (side, name) => {
+    try {
+      const file = await loadInboxVideo(name);
+      pendingInboxRef.current[side] = name;
+      pendingSwingRef.current[side] = null;
+      pendingRestoreRef.current[side] = null;
+      handleUpload(side, { target: { files: [file] } });
+    } catch (err) {
+      console.error('[inbox] open failed', err);
+      setToast({ message: `Couldn't open ${name}: ${err.message}`, kind: 'error' });
+      return;
+    }
+    if (side === 'right') setLayout('split');
+    setActiveScreen(side);
+    setView('analyze');
+  }, [handleUpload]);
 
   const handleSetSyncPoint = useCallback((side) => {
     const ref = side === 'left' ? leftRef : rightRef;
@@ -464,8 +537,14 @@ export default function Swingstr() {
       ]);
     }
     paneSwingRef.current[side] = record.id;
+    // A filed phone clip now lives under the student, so it leaves the Inbox.
+    const inboxName = paneInboxRef.current[side];
+    if (targetFile && inboxName) {
+      paneInboxRef.current[side] = null;
+      removeInboxVideo(inboxName).then(refreshInbox).catch((err) => console.warn('[inbox] remove failed', err));
+    }
     return { studentId: savedStudentId, record };
-  }, [students, captureAnnotations, leftFile, rightFile, leftVideo, rightVideo, leftDriveFileId, rightDriveFileId]);
+  }, [students, captureAnnotations, leftFile, rightFile, leftVideo, rightVideo, leftDriveFileId, rightDriveFileId, refreshInbox]);
 
   const saveToStudent = useCallback(async () => {
     if (!videoSavingEnabled()) return;
@@ -613,6 +692,8 @@ export default function Swingstr() {
           accessToken={googleAuth.accessToken}
           onDriveLoad={handleDriveLoad}
           onOpenVideo={openSavedVideo}
+          inbox={inbox}
+          onOpenInboxClip={openInboxClip}
         />
         {libraryBanner}
         {toastEl}
@@ -624,6 +705,7 @@ export default function Swingstr() {
     <>
     <AnalyzerView
       onOpenLibrary={() => setView('library')}
+      inboxCount={inbox.length}
       layout={layout}
       setLayout={setLayout}
       sync={sync}
