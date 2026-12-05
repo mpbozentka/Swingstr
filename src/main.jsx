@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { Analytics } from '@vercel/analytics/react';
 import App from './App.jsx';
 import './index.css';
 
@@ -11,5 +12,8 @@ window.addEventListener('drop', (e) => e.preventDefault());
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <App />
+    {/* Visitor counts for the website only (no cookies, no personal data).
+        The desktop app runs locally, so it sends nothing. */}
+    {!window.swingstrDesktop && <Analytics />}
   </React.StrictMode>,
 )
