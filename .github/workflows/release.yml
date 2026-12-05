@@ -1,0 +1,46 @@
+name: Mac app
+
+# Builds the Swingstr desktop app for macOS.
+# - On a published GitHub release, the .dmg is attached to that release.
+# - On pull requests that touch the desktop app, the .dmg is kept as a
+#   workflow artifact so the build can be checked before merging.
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - electron/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    name: Build macOS app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the website bundle and the .dmg
+        run: npm run desktop:dist
+        env:
+          # The app is not signed with an Apple Developer ID yet.
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Swingstr-mac
+          path: release/*.dmg
+          if-no-files-found: error
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" release/*.dmg --clobber

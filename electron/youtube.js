@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, unlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import process from 'node:process'
 import { isYouTubeUrl, downloadableClip } from '../src/utils/url.js'
 
 // uv/pipx installs land here. Apps opened from Finder don't get it on PATH.

@@ -43,7 +43,7 @@ export default function DrivePickerModal({
       setFolderStack((prev) => [...prev, { id, name }]);
       // Remember this as the home folder (only when browsing from the generic picker)
       if (!initialFolderId) {
-        try { localStorage.setItem(LS_HOME_KEY, JSON.stringify({ id, name })); } catch {}
+        try { localStorage.setItem(LS_HOME_KEY, JSON.stringify({ id, name })); } catch { /* storage unavailable; skip remembering */ }
       }
     } catch (err) {
       setListError(err.message === 'SESSION_EXPIRED'
@@ -71,7 +71,7 @@ export default function DrivePickerModal({
         loadFolder(id, name);
         return;
       }
-    } catch {}
+    } catch { /* ignore unreadable saved folder */ }
     // Nothing saved — show the URL input
     setShowInput(true);
   }, [open, initialFolderId, folderStack.length, loadFolder]);
