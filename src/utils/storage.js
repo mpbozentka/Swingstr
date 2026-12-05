@@ -8,6 +8,8 @@
  * Desktop app:
  *   - ~/Documents/Swingstr Library/students.json
  *   - ~/Documents/Swingstr Library/videos/<Student Name>/<label>__<id>.mp4
+ *   - The library folder can be moved to Google Drive or iCloud Drive so
+ *     several Macs share it. Inbox/ holds clips shared from the phone.
  */
 
 function desktopApi() {
@@ -201,7 +203,66 @@ export async function saveStudents(students) {
     console.warn('[storage] failed to persist students', err);
   }
   const desktop = desktopApi();
-  if (desktop?.saveStudents) await desktop.saveStudents(payload);
+  if (!desktop?.saveStudents) return;
+  const result = await desktop.saveStudents(payload);
+  if (result?.conflict) {
+    const err = new Error('Another Mac changed the student library first.');
+    err.code = 'LIBRARY_CONFLICT';
+    throw err;
+  }
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * Shared library (desktop only)
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/** True when another Mac saved students.json since this one last read it. */
+export function libraryChangedElsewhere() {
+  const desktop = desktopApi();
+  if (!videoSavingEnabled() || !desktop?.libraryChangedSinceLoad) return false;
+  try {
+    return Boolean(desktop.libraryChangedSinceLoad());
+  } catch {
+    return false;
+  }
+}
+
+export function libraryInfo() {
+  const desktop = desktopApi();
+  if (!videoSavingEnabled() || !desktop?.libraryInfo) return null;
+  try {
+    return desktop.libraryInfo();
+  } catch {
+    return null;
+  }
+}
+
+export async function chooseLibraryLocation() {
+  return desktopApi()?.chooseLibraryLocation?.() ?? { canceled: true };
+}
+
+export async function resetLibraryLocation() {
+  return desktopApi()?.resetLibraryLocation?.();
+}
+
+export function inboxAvailable() {
+  return videoSavingEnabled() && Boolean(desktopApi()?.listInbox);
+}
+
+/** Newest first: [{ name, size, mtimeMs }]. */
+export async function listInbox() {
+  if (!inboxAvailable()) return [];
+  return (await desktopApi().listInbox()) ?? [];
+}
+
+export async function loadInboxVideo(name) {
+  const result = await desktopApi().loadInboxVideo(name);
+  const type = /\.mov$/i.test(name) ? 'video/quicktime' : /\.webm$/i.test(name) ? 'video/webm' : 'video/mp4';
+  return new File([result.buffer], name, { type });
+}
+
+export async function removeInboxVideo(name) {
+  await desktopApi()?.removeInboxVideo?.(name);
 }
 
 /* ──────────────────────────────────────────────────────────────────────────

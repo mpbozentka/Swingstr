@@ -2,7 +2,8 @@ import { app, BrowserWindow, ipcMain, shell, dialog } from 'electron'
 import { createServer } from 'node:http'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile, readdir, unlink, stat, rename, copyFile } from 'node:fs/promises'
-import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
+import { cp } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cancelYouTubeDownload, downloadYouTubeClip } from './youtube.js'
@@ -41,8 +42,53 @@ const MIME = {
 app.setName('Swingstr')
 app.setPath('userData', path.join(app.getPath('appData'), 'Swingstr'))
 
-function libraryDir() {
+function defaultLibraryDir() {
   return path.join(app.getPath('documents'), 'Swingstr Library')
+}
+
+// The library can live in a synced folder (Google Drive for desktop, iCloud
+// Drive) so several Macs share one library. The choice is per Mac, kept in
+// userData/settings.json, which is never synced.
+function settingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json')
+}
+
+function readSettings() {
+  try {
+    return JSON.parse(readFileSync(settingsPath(), 'utf8')) || {}
+  } catch {
+    return {}
+  }
+}
+
+function writeSettings(next) {
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  writeFileSync(settingsPath(), JSON.stringify(next, null, 2))
+}
+
+function libraryDir() {
+  const custom = readSettings().libraryDir
+  return typeof custom === 'string' && custom ? custom : defaultLibraryDir()
+}
+
+// Phone clips land here (e.g. shared from the Google Drive app on iPhone)
+// and wait to be opened and filed under a student.
+function inboxDir() {
+  return path.join(libraryDir(), 'Inbox')
+}
+
+const VIDEO_EXT = /\.(mp4|mov|m4v|webm)$/i
+
+// Last students.json modification time this Mac read or wrote. Anything newer
+// came from another Mac through the sync folder.
+let knownStudentsMtime = null
+
+function studentsMtime() {
+  try {
+    return statSync(studentsPath()).mtimeMs
+  } catch {
+    return null
+  }
 }
 
 function videosDir() {
@@ -116,6 +162,7 @@ function ensureLibrarySync() {
   mkdirSync(videosDir(), { recursive: true })
   mkdirSync(youtubeDir(), { recursive: true })
   mkdirSync(xDir(), { recursive: true })
+  mkdirSync(inboxDir(), { recursive: true })
   const readme = path.join(libraryDir(), 'README.txt')
   if (!existsSync(readme)) {
     writeFileSync(
@@ -127,6 +174,7 @@ function ensureLibrarySync() {
         'videos/        — swing videos, in a folder per student',
         'youtube/       — clips pulled from YouTube URLs',
         'x/             — clips pulled from X (Twitter) posts',
+        'Inbox/         — new clips from your phone, waiting to be filed',
         '',
         'This folder is created and used by the Swingstr desktop app.',
         'Deleting files here removes them from Swingstr.',
@@ -334,6 +382,7 @@ function registerIpc() {
     }
     const main = studentsPath()
     const backup = studentsBackupPath()
+    knownStudentsMtime = studentsMtime()
     if (!existsSync(main) && !existsSync(backup)) {
       event.returnValue = null
       return
@@ -360,6 +409,12 @@ function registerIpc() {
     if (!Array.isArray(payload?.students)) throw new Error('Refusing to save a library with no student list.')
     ensureLibrarySync()
     const main = studentsPath()
+    // Another Mac saved since this one last read the file. Writing now would
+    // erase its changes, so hand the newer library to the renderer instead.
+    const current = studentsMtime()
+    if (current !== null && current !== knownStudentsMtime) {
+      return { conflict: true }
+    }
     const temp = `${main}.${randomUUID()}.tmp`
     await writeFile(temp, JSON.stringify(payload, null, 2))
     try {
@@ -372,10 +427,97 @@ function registerIpc() {
         }
       }
       await rename(temp, main)
+      knownStudentsMtime = studentsMtime()
     } catch (err) {
       await unlink(temp).catch(() => {})
       throw err
     }
+    return { ok: true }
+  })
+
+  // Changes from another Mac arrive as a newer students.json. Polled rather
+  // than watched: file-system events are unreliable on cloud-synced folders.
+  ipcMain.on('library-changed-since-load', (event) => {
+    const current = studentsMtime()
+    event.returnValue = current !== null && current !== knownStudentsMtime
+  })
+
+  ipcMain.on('library-info', (event) => {
+    event.returnValue = { dir: libraryDir(), isDefault: libraryDir() === defaultLibraryDir() }
+  })
+
+  // Pick where the library lives. Choosing a folder that already holds a
+  // Swingstr library joins it (the second Mac); otherwise this Mac's library
+  // is copied there (the first Mac). The old folder is left untouched.
+  ipcMain.handle('choose-library-location', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose where to keep your Swingstr Library',
+      message: 'Pick a folder in Google Drive or iCloud Drive to share one library across your Macs.',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (result.canceled || !result.filePaths[0]) return { canceled: true }
+    const picked = result.filePaths[0]
+    const target = existsSync(path.join(picked, 'students.json')) || path.basename(picked) === 'Swingstr Library'
+      ? picked
+      : path.join(picked, 'Swingstr Library')
+    const current = libraryDir()
+    if (path.resolve(target) === path.resolve(current)) return { canceled: true }
+    if (path.resolve(target).startsWith(path.resolve(current) + path.sep)) {
+      throw new Error('The new location can\'t be inside the current library.')
+    }
+    let mode = 'joined'
+    if (!existsSync(path.join(target, 'students.json'))) {
+      mkdirSync(target, { recursive: true })
+      if (existsSync(current)) {
+        await cp(current, target, { recursive: true, force: false, errorOnExist: false })
+      }
+      mode = 'copied'
+    }
+    writeSettings({ ...readSettings(), libraryDir: target })
+    knownStudentsMtime = null
+    ensureLibrarySync()
+    return { dir: target, mode }
+  })
+
+  ipcMain.handle('reset-library-location', async () => {
+    const { libraryDir: _omit, ...rest } = readSettings()
+    writeSettings(rest)
+    knownStudentsMtime = null
+    ensureLibrarySync()
+    return { dir: libraryDir() }
+  })
+
+  ipcMain.handle('list-inbox', async () => {
+    ensureLibrarySync()
+    const names = await readdir(inboxDir()).catch(() => [])
+    const items = []
+    for (const name of names) {
+      if (name.startsWith('.') || !VIDEO_EXT.test(name)) continue
+      try {
+        const info = await stat(path.join(inboxDir(), name))
+        if (info.isFile()) items.push({ name, size: info.size, mtimeMs: info.mtimeMs })
+      } catch {
+        // Vanished mid-listing (filed on the other Mac).
+      }
+    }
+    return items.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  })
+
+  function inboxFile(name) {
+    const base = path.basename(String(name))
+    if (!base || base !== String(name) || !VIDEO_EXT.test(base)) throw new Error('Not an Inbox video.')
+    return path.join(inboxDir(), base)
+  }
+
+  ipcMain.handle('load-inbox-video', async (_event, name) => {
+    const buf = await readFile(inboxFile(name))
+    return { buffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), name: path.basename(name) }
+  })
+
+  // Filed clips go to the Trash, not straight to deletion, in case of a slip.
+  ipcMain.handle('remove-inbox-video', async (_event, name) => {
+    const file = inboxFile(name)
+    if (existsSync(file)) await shell.trashItem(file)
   })
 
   // Named drawing templates for agent control. A missing file is an empty

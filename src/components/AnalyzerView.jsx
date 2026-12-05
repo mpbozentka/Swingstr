@@ -50,6 +50,7 @@ function readBarScale() {
 
 export default function AnalyzerView({
   onOpenLibrary,
+  inboxCount = 0,
   workflow,
   layout,
   setLayout,
@@ -225,6 +226,14 @@ export default function AnalyzerView({
             className="text-xs bg-gray-800 px-3 py-1.5 rounded-full hover:bg-gray-700 flex items-center gap-1 border border-gray-700"
           >
             <Users size={12} /> Student Library
+            {inboxCount > 0 && (
+              <span
+                className="ml-1 rounded-full bg-purple-600 px-1.5 text-[10px] font-bold text-white"
+                title={`${inboxCount} phone clip${inboxCount === 1 ? '' : 's'} in the Inbox`}
+              >
+                {inboxCount}
+              </span>
+            )}
           </button>}
         </div>
         <button

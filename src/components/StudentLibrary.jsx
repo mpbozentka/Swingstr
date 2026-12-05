@@ -5,6 +5,7 @@ import EditStudentModal from './EditStudentModal';
 import ConfirmDialog from './ConfirmDialog';
 import DrivePickerModal from './DrivePickerModal';
 import StudentDetail from './StudentDetail';
+import SharedLibraryPanel from './SharedLibraryPanel';
 import { deleteVideoBlob } from '../utils/storage';
 import { parseDriveFolderId } from '../hooks/useGoogleDrive';
 
@@ -24,6 +25,8 @@ export default function StudentLibrary({
   accessToken,
   onDriveLoad,
   onOpenVideo,
+  inbox,
+  onOpenInboxClip,
 }) {
   const [pendingDelete, setPendingDelete] = useState(null);
   const [drivePickerStudent, setDrivePickerStudent] = useState(null);
@@ -125,6 +128,7 @@ export default function StudentLibrary({
           />
         ) : (
           <div className="max-w-3xl mx-auto">
+            <SharedLibraryPanel inbox={inbox} onOpenInboxClip={onOpenInboxClip} onToast={onToast} />
             <div className="bg-gray-800 p-6 rounded-xl mb-8 border border-gray-700">
               <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
                 <UserPlus size={20} /> Add New Student

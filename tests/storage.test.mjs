@@ -79,3 +79,27 @@ test('a failed desktop write is reported to the caller', async (t) => {
   loadStudents();
   await assert.rejects(saveStudents([]), /disk full/);
 });
+
+test('a save refused because another Mac changed the library surfaces as a conflict', async (t) => {
+  const { saveStudents: save, libraryChangedElsewhere } = await import('../src/utils/storage.js');
+  browserGlobal(t, 'localStorage', { setItem() {}, getItem: () => null });
+  browserGlobal(t, 'window', { swingstrDesktop: {
+    enabled: true,
+    saveVideo: async () => {},
+    saveStudents: async () => ({ conflict: true }),
+    loadStudents: () => ({ version: 2, students: [] }),
+    libraryChangedSinceLoad: () => true,
+  } });
+  loadStudents();
+  await assert.rejects(save([]), (err) => err.code === 'LIBRARY_CONFLICT');
+  assert.equal(libraryChangedElsewhere(), true);
+});
+
+test('the website has no phone Inbox and never polls a shared library', async (t) => {
+  const { inboxAvailable, listInbox, libraryChangedElsewhere, libraryInfo } = await import('../src/utils/storage.js');
+  browserGlobal(t, 'window', {});
+  assert.equal(inboxAvailable(), false);
+  assert.deepEqual(await listInbox(), []);
+  assert.equal(libraryChangedElsewhere(), false);
+  assert.equal(libraryInfo(), null);
+});
