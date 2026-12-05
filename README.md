@@ -9,16 +9,15 @@ Swingstr is a golf swing video-review app for instructors: compare swings, contr
 
 **Live website:** [swingstr.vercel.app](https://swingstr.vercel.app) · **Mac app:** [download the latest release](https://github.com/mpbozentka/Swingstr/releases/latest)
 
-![Two swings compared side by side in Swingstr, with a vertical reference line and a head circle drawn on each](docs/images/split-screen.png)
+![Two tour pro swings compared side by side in the Swingstr desktop app](docs/images/split-screen.jpg)
 
 <details>
 <summary>More screenshots</summary>
 
-![The swing sequence export, showing eight evenly spaced frames from both swings stacked in a comparison grid](docs/images/swing-sequence-export.png)
+![The swing sequence export, showing eight evenly spaced frames from two swings stacked in a comparison grid (animated demo clip)](docs/images/swing-sequence-export.png)
 
 </details>
 
-> The swings shown are an animated demo clip, not real students.
 
 The normal website is deployed from this repository's `main` branch to the Vercel project `swingstr`. It uses temporary video sources for analysis and user-initiated downloads. Student profiles and saved-video library access are available only in the Electron desktop app; the website cannot save videos or video links to a library. Existing device library data is preserved.
 
