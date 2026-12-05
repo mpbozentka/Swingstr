@@ -1,8 +1,24 @@
 # ⛳️ Swingstr
 
+[![CI](https://github.com/mpbozentka/Swingstr/actions/workflows/ci.yml/badge.svg)](https://github.com/mpbozentka/Swingstr/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/mpbozentka/Swingstr?label=release)](https://github.com/mpbozentka/Swingstr/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Live demo](https://img.shields.io/badge/demo-swingstr.vercel.app-7c3aed)](https://swingstr.vercel.app)
+
 Swingstr is a golf swing video-review app for instructors: compare swings, control playback, draw annotations, mark P1–P10 checkpoints, trim selections, and export images or clips.
 
-**Live website:** [swingstr.vercel.app](https://swingstr.vercel.app)
+**Live website:** [swingstr.vercel.app](https://swingstr.vercel.app) · **Mac app:** [download the latest release](https://github.com/mpbozentka/Swingstr/releases/latest)
+
+![Two swings compared side by side in Swingstr, with a vertical reference line and a head circle drawn on each](docs/images/split-screen.png)
+
+<details>
+<summary>More screenshots</summary>
+
+![The swing sequence export, showing eight evenly spaced frames from both swings stacked in a comparison grid](docs/images/swing-sequence-export.png)
+
+</details>
+
+> The swings shown are an animated demo clip, not real students.
 
 The normal website is deployed from this repository's `main` branch to the Vercel project `swingstr`. It uses temporary video sources for analysis and user-initiated downloads. Student profiles and saved-video library access are available only in the Electron desktop app; the website cannot save videos or video links to a library. Existing device library data is preserved.
 
@@ -53,6 +69,14 @@ This release is for manual video review. Automatic body tracking, skeletons, 3D 
 
 ## 🛠️ Getting Started
 
+### Download the Mac app
+
+Grab `Swingstr-<version>-mac.dmg` from the [latest release](https://github.com/mpbozentka/Swingstr/releases/latest), open it, and drag Swingstr into Applications. It runs on Apple silicon and Intel Macs.
+
+The app isn't notarized by Apple yet, so the first time you open it macOS will say it can't verify the developer. Right-click (or Control-click) Swingstr in Applications, choose **Open**, then choose **Open** again. On recent macOS versions you may instead need **System Settings → Privacy & Security → Open Anyway**. You only need to do this once.
+
+To run from source instead, follow the steps below.
+
 ### Prerequisites
 - Node.js 22.12+ (Node.js 24 is used by the production deployment)
 - npm
@@ -90,7 +114,7 @@ For the desktop app, build the renderer and launch Electron:
 npm run desktop:build
 ```
 
-`desktop:build` builds `dist/` and opens Electron; it does not create a packaged installer. `npm run desktop` opens Electron using the existing build. On macOS, `scripts/install-desktop-app.sh` creates a clickable `Swingstr.app` on your Desktop that launches this checkout. The desktop app is developed and tested on macOS.
+`desktop:build` builds `dist/` and opens Electron. To make a packaged `.dmg` installer on a Mac, run `npm run desktop:dist` (output in `release/`). `npm run desktop` opens Electron using the existing build. On macOS, `scripts/install-desktop-app.sh` creates a clickable `Swingstr.app` on your Desktop that launches this checkout. The desktop app is developed and tested on macOS.
 
 ### Scripts
 - `npm run dev` — start the dev server
@@ -100,6 +124,7 @@ npm run desktop:build
 - `npm test` — protocol, drawing, export-plan, seek, and storage regression checks
 - `npm run desktop` — open Electron using the existing renderer build
 - `npm run desktop:build` — build the renderer and open Electron
+- `npm run desktop:dist` — build a macOS `.dmg` installer into `release/`
 
 ## 🎮 Controls & Shortcuts
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Try the live website
+    url: https://swingstr.vercel.app
+    about: Check whether the problem still happens on the latest version.
+  - name: Report a security problem privately
+    url: https://github.com/mpbozentka/Swingstr/security/advisories/new
+    about: Please don't open a public issue for security problems.

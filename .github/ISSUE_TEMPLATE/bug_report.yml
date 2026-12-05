@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in Swingstr isn't working the way it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please don't attach videos or names of real students; describe the clip instead.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - Website (swingstr.vercel.app)
+        - Mac desktop app
+        - Running from source
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Load a video
+        2. Choose the Angle tool
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser / macOS version
+      placeholder: e.g. Chrome 131 on macOS 15
+  - type: input
+    id: version
+    attributes:
+      label: Swingstr version
+      placeholder: e.g. 1.0.0 (desktop app) or the date you used the website
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else

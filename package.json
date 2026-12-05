@@ -1,11 +1,11 @@
 {
   "name": "swingstr",
   "productName": "Swingstr",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "main": "electron/main.js",
-  "description": "Privacy-focused golf swing analysis for instructors \u2014 split-screen video, telestration, swing-sequence export, and a lightweight student CRM.",
+  "description": "Privacy-focused golf swing analysis for instructors — split-screen video, telestration, swing-sequence export, and a lightweight student CRM.",
   "homepage": "https://github.com/mpbozentka/Swingstr",
   "repository": {
     "type": "git",
@@ -19,7 +19,8 @@
     "test": "node --test tests/*.test.mjs",
     "preview": "vite preview",
     "desktop": "electron .",
-    "desktop:build": "npm run build && electron ."
+    "desktop:build": "npm run build && electron .",
+    "desktop:dist": "npm run build && electron-builder --mac --publish never"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",
@@ -35,6 +36,7 @@
     "@vitejs/plugin-react": "^5.1.0",
     "autoprefixer": "^10.4.22",
     "electron": "^44.1.1",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
@@ -42,5 +44,40 @@
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
     "vite": "^7.2.2"
+  },
+  "author": "Mitchell Bozentka",
+  "build": {
+    "appId": "com.bozentka.swingstr",
+    "productName": "Swingstr",
+    "copyright": "Copyright © 2026 Mitchell Bozentka",
+    "directories": {
+      "output": "release",
+      "buildResources": "electron/resources"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "mcp/**",
+      "src/utils/**",
+      "public/**",
+      "!electron/resources/**",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.sports",
+      "icon": "electron/resources/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "identity": null
+    },
+    "dmg": {
+      "artifactName": "Swingstr-${version}-mac.dmg"
+    }
   }
 }

@@ -55,8 +55,8 @@ PLIST="$DEST/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Swingstr" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Swingstr" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.bozentka.swingstr" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.1.0" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 0.1.0" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.0" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 1.0.0" "$PLIST" 2>/dev/null || true
 
 xattr -cr "$DEST" 2>/dev/null || true
 
