@@ -8,6 +8,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # 7.1 adds a stricter "setState in an effect" rule that flags 6 spots in
+      # the app. Upgrade it together with that refactor, not automatically.
+      - dependency-name: eslint-plugin-react-hooks
+        versions: [">=7.1.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
