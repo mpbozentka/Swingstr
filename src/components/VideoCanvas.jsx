@@ -2,6 +2,7 @@ import React, {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useCallback,
   forwardRef,
   useImperativeHandle,
@@ -63,13 +64,27 @@ const VideoCanvas = forwardRef(
     const [mirrored, setMirrored] = useState(false);
     const flipX = ({ x, y }) => ({ x: 1 - x, y });
     const currentRect = () => computeVideoRect(videoRef.current, containerRef.current);
-    const displayed = (shape) => shape.coordinates === 'source' ? mapShape(shape, ({ x, y }) => { const r = currentRect(); return { x: r.x + (mirrored ? 1 - x : x) * r.w, y: r.y + y * r.h }; }) : shape;
+    const displayed = (shape, rect) => {
+      if (shape.coordinates !== 'source') return shape;
+      const r = rect ?? currentRect();
+      return mapShape(shape, ({ x, y }) => ({ x: r.x + (mirrored ? 1 - x : x) * r.w, y: r.y + y * r.h }));
+    };
     const canonical = (shape) => { const s = shapeToVideo(shape, currentRect()); return { ...(mirrored ? mapShape(s, flipX) : s), coordinates: 'source' }; };
     const eligible = (shape) => annotationVisible(shape, { time: videoRef.current?.currentTime ?? 0, frame: frameRef.current, markers });
     const currentVisibility = () => drawingScope.kind === 'frame' ? { kind: 'frame', mediaTime: frameRef.current?.mediaTime } : { ...drawingScope };
     const metadata = () => ({ id: newId(), sourceId, visibility: currentVisibility(), showAngleLabel: false });
     const canvasRef = useRef(null);
     const containerRef = useRef(null);
+    const drawRef = useRef(null);
+    const rafIdRef = useRef(0);
+
+    const scheduleDraw = useCallback(() => {
+      if (rafIdRef.current) return;
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = 0;
+        drawRef.current?.();
+      });
+    }, []);
 
     const [isDragOver, setIsDragOver] = useState(false);
     const [panX, setPanX] = useState(0);
@@ -97,29 +112,49 @@ const VideoCanvas = forwardRef(
       return t;
     }, []);
 
-    // While playing, keep the playhead inside the trim window: loop back to
-    // the in-point when the out-point is reached. Runs as a rAF loop because
-    // `timeupdate` only fires every ~250ms, which would overshoot the
-    // out-point visibly.
+    // While playing with a trim range active, keep the playhead inside the
+    // trim window: loop back to the in-point when the out-point is reached.
+    // Only runs rAF while the video is actively playing and a trim bound exists.
+    const hasTrim = trimStart != null || trimEnd != null;
     useEffect(() => {
       const vid = videoRef.current;
-      if (!vid || !src) return undefined;
+      if (!vid || !src || comparisonOwned || !hasTrim) return undefined;
       let frame = 0;
       const tick = () => {
+        frame = 0;
         const { start, end } = trimRef.current;
-        if (!comparisonOwned && !vid.paused) {
+        if (!vid.paused) {
           if (end != null && vid.currentTime >= end) {
             vid.currentTime = start ?? 0;
           } else if (start != null && vid.currentTime < start - 0.05) {
             // Native `loop` wrapped back to 0 — jump forward to the in-point.
             vid.currentTime = start;
           }
+          frame = requestAnimationFrame(tick);
         }
-        frame = requestAnimationFrame(tick);
       };
-      frame = requestAnimationFrame(tick);
-      return () => cancelAnimationFrame(frame);
-    }, [src, comparisonOwned]);
+      const startLoop = () => {
+        if (!frame && !vid.paused) {
+          frame = requestAnimationFrame(tick);
+        }
+      };
+      const stopLoop = () => {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      };
+      vid.addEventListener('play', startLoop);
+      vid.addEventListener('pause', stopLoop);
+      vid.addEventListener('ended', stopLoop);
+      if (!vid.paused) startLoop();
+      return () => {
+        stopLoop();
+        vid.removeEventListener('play', startLoop);
+        vid.removeEventListener('pause', stopLoop);
+        vid.removeEventListener('ended', stopLoop);
+      };
+    }, [src, comparisonOwned, hasTrim]);
 
     useEffect(() => {
       sourceRef.current = src;
@@ -131,11 +166,12 @@ const VideoCanvas = forwardRef(
       const tick = (_now, meta) => {
         frameRef.current = { mediaTime: meta.mediaTime, presentedFrames: meta.presentedFrames };
         video._swingstrFrame = frameRef.current;
+        scheduleDraw();
         id = video.requestVideoFrameCallback(tick);
       };
       id = video.requestVideoFrameCallback(tick);
       return () => video.cancelVideoFrameCallback(id);
-    }, [src]);
+    }, [src, scheduleDraw]);
 
     const [currentShape, setCurrentShape] = useState(null);
     const [isDrawing, setIsDrawing] = useState(false);
@@ -166,7 +202,7 @@ const VideoCanvas = forwardRef(
      */
     const computeVideoRect = (vid, container) => {
       let x = 0, y = 0, w = container.clientWidth, h = container.clientHeight;
-      if (vid?.videoWidth) {
+      if (vid?.videoWidth && w && h) {
         const rVid = vid.videoWidth / vid.videoHeight;
         const rCan = w / h;
         if (rCan > rVid) {
@@ -262,8 +298,8 @@ const VideoCanvas = forwardRef(
       ctx.translate(dest.x, dest.y);
       ctx.scale(dest.w / cw, dest.h / ch);
 
+      const videoRect = computeVideoRect(vid, container);
       if (vid.videoWidth) {
-        const r = computeVideoRect(vid, container);
         ctx.save();
         // Mirror the CSS transform on the <video>: translate(pan) then
         // scale(zoom) about the container centre.
@@ -273,7 +309,7 @@ const VideoCanvas = forwardRef(
         ctx.translate(-cw / 2, -ch / 2);
         if (mirrored) { ctx.translate(cw, 0); ctx.scale(-1, 1); }
         try {
-          ctx.drawImage(vid, r.x, r.y, r.w, r.h);
+          ctx.drawImage(vid, videoRect.x, videoRect.y, videoRect.w, videoRect.h);
         } catch (e) {
           console.warn('drawExportFrame: drawImage failed', e.message);
         }
@@ -281,9 +317,32 @@ const VideoCanvas = forwardRef(
       }
 
       // Overlay canvas is already sized to the container, so it maps 1:1.
-      shapesRef.current.filter(eligible).forEach((shape) => renderShape(ctx, displayed(shape), { zoomLevel: 1, video: vid, videoRect: computeVideoRect(vid, container), mirrorAxis: mirrored ? cw / 2 : null }));
+      const mirrorAxis = mirrored ? cw / 2 : null;
+      shapesRef.current.filter(eligible).forEach((shape) => renderShape(ctx, displayed(shape, videoRect), { zoomLevel: 1, video: vid, videoRect, mirrorAxis }));
       ctx.restore();
     });
+
+    const snapshotDecodedFrame = (vid, time, frame, c) => {
+      const sx = c.x * vid.videoWidth, sy = c.y * vid.videoHeight;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(c.w * vid.videoWidth));
+      canvas.height = Math.max(1, Math.round(c.h * vid.videoHeight));
+      const cctx = canvas.getContext('2d');
+      // Stills of a mirrored pane come out flipped, matching the screen.
+      if (mirrored) { cctx.translate(canvas.width, 0); cctx.scale(-1, 1); }
+      cctx.drawImage(vid, sx, sy, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+      const place = ({ x, y }) => {
+        const px = x * vid.videoWidth - sx;
+        return { x: mirrored ? canvas.width - px : px, y: y * vid.videoHeight - sy };
+      };
+      return {
+        canvas,
+        shapes: shapesRef.current
+          .filter((shape) => annotationVisible(shape, { time, frame, markers }))
+          .map((shape) => mapShape(shape, place)),
+        videoRect: { x: 0, y: 0, w: canvas.width, h: canvas.height },
+      };
+    };
 
     const captureFrameAtTime = useCallback(async (time) => {
       const original = videoRef.current;
@@ -294,18 +353,41 @@ const VideoCanvas = forwardRef(
         const frame = await seekDecoded(vid, time);
         if (sourceRef.current !== token) throw new Error('Source replaced during capture.');
         // Capture only the zoomed-in region the user is looking at.
-        const c = getViewCrop();
-        const sx = c.x * vid.videoWidth, sy = c.y * vid.videoHeight;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(c.w * vid.videoWidth)); canvas.height = Math.max(1, Math.round(c.h * vid.videoHeight));
-        const cctx = canvas.getContext('2d');
-        // Stills of a mirrored pane come out flipped, matching the screen.
-        if (mirrored) { cctx.translate(canvas.width, 0); cctx.scale(-1, 1); }
-        cctx.drawImage(vid, sx, sy, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
-        const place = ({ x, y }) => { const px = x * vid.videoWidth - sx; return { x: mirrored ? canvas.width - px : px, y: y * vid.videoHeight - sy }; };
-        return { canvas, shapes: shapesRef.current.filter((shape) => annotationVisible(shape, { time, frame, markers })).map((shape) => mapShape(shape, place)), videoRect: { x: 0, y: 0, w: canvas.width, h: canvas.height } };
+        return snapshotDecodedFrame(vid, time, frame, getViewCrop());
       } finally { releaseVideo(vid); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- getViewCrop reads current zoom/pan each render
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getViewCrop/snapshotDecodedFrame read current zoom/pan/mirror each render
+    }, [src, markers, zoomLevel, panX, panY, mirrored]);
+
+    const captureFramesAtTimes = useCallback(async (times, onFrameProgress) => {
+      if (!times?.length) return [];
+      if (times.every((t) => t == null)) {
+        return times.map(() => {
+          onFrameProgress?.();
+          return null;
+        });
+      }
+      const original = videoRef.current;
+      if (!original?.videoWidth) throw new Error('No decoded source loaded.');
+      const token = src;
+      const crop = getViewCrop();
+      const vid = await createExportVideo(src);
+      try {
+        const results = [];
+        for (let i = 0; i < times.length; i++) {
+          const time = times[i];
+          if (time == null) {
+            results.push(null);
+            onFrameProgress?.();
+            continue;
+          }
+          const frame = await seekDecoded(vid, time);
+          if (sourceRef.current !== token) throw new Error('Source replaced during capture.');
+          results.push(snapshotDecodedFrame(vid, time, frame, crop));
+          onFrameProgress?.();
+        }
+        return results;
+      } finally { releaseVideo(vid); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getViewCrop/snapshotDecodedFrame read current zoom/pan/mirror each render
     }, [src, markers, zoomLevel, panX, panY, mirrored]);
 
     // Agent stills. Crop is normalized to the whole video; grid labels use the
@@ -390,6 +472,7 @@ const VideoCanvas = forwardRef(
           const frame = await seekDecoded(videoRef.current, t, signal);
           if (sourceRef.current !== token) throw new Error('Source replaced during seek.');
           frameRef.current = frame;
+          scheduleDraw();
           return { time: videoRef.current.currentTime, frame };
         },
         seekTo: (t) => {
@@ -432,6 +515,7 @@ const VideoCanvas = forwardRef(
         captureView,
         captureTimes,
         captureFrameAtTime,
+        captureFramesAtTimes,
         drawExportFrame,
         getPaneSize: () => ({
           w: containerRef.current?.clientWidth ?? 0,
@@ -511,10 +595,12 @@ const VideoCanvas = forwardRef(
     const handleTimeUpdate = () => {
       const v = videoRef.current;
       if (v && isActive && onTimeUpdate) onTimeUpdate(v.currentTime, v.duration);
+      scheduleDraw();
     };
     const handleLoadedMetadata = () => {
       const v = videoRef.current;
       if (v && isActive && onTimeUpdate) onTimeUpdate(v.currentTime, v.duration);
+      scheduleDraw();
     };
     // The video can start or stop without the play button being involved —
     // clicking the frame with a drawing tool pauses it, for one. Report the
@@ -523,61 +609,50 @@ const VideoCanvas = forwardRef(
     const handlePlayStateChange = () => {
       const v = videoRef.current;
       if (v && isActive && onPlayStateChange) onPlayStateChange(!v.paused);
+      scheduleDraw();
     };
 
-    // Render reads current source geometry and decoded identity on every frame.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    const draw = (() => {
+    const draw = () => {
       const canvas = canvasRef.current;
       const container = containerRef.current;
       const vid = videoRef.current;
       if (!canvas || !container) return;
 
-      if (
-        canvas.width !== container.clientWidth ||
-        canvas.height !== container.clientHeight
-      ) {
-        canvas.width = container.clientWidth;
-        canvas.height = container.clientHeight;
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      if (!cw || !ch) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const targetW = Math.round(cw * dpr);
+      const targetH = Math.round(ch * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
+
       const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      let vDrawX = 0,
-        vDrawY = 0,
-        vDrawW = canvas.width,
-        vDrawH = canvas.height;
-      if (vid?.videoWidth) {
-        const rVid = vid.videoWidth / vid.videoHeight;
-        const rCan = canvas.width / canvas.height;
-        if (rCan > rVid) {
-          vDrawH = canvas.height;
-          vDrawW = vDrawH * rVid;
-          vDrawX = (canvas.width - vDrawW) / 2;
-        } else {
-          vDrawW = canvas.width;
-          vDrawH = vDrawW / rVid;
-          vDrawY = (canvas.height - vDrawH) / 2;
-        }
-      }
-      const videoRect = { x: vDrawX, y: vDrawY, w: vDrawW, h: vDrawH };
+      const videoRect = computeVideoRect(vid, container);
 
       ctx.save();
-      const centerX = container.clientWidth / 2;
-      const centerY = container.clientHeight / 2;
+      const centerX = cw / 2;
+      const centerY = ch / 2;
       ctx.translate(panX, panY);
       ctx.translate(centerX, centerY);
       ctx.scale(zoomLevel, zoomLevel);
       ctx.translate(-centerX, -centerY);
 
+      const mirrorAxis = mirrored ? centerX : null;
       shapes.filter(eligible).forEach((shape) =>
-        renderShape(ctx, displayed(shape), {
+        renderShape(ctx, displayed(shape, videoRect), {
           zoomLevel,
           video: vid,
           videoRect,
-          mirrorAxis: mirrored ? container.clientWidth / 2 : null,
+          mirrorAxis,
         })
       );
       if (currentShape) {
@@ -585,6 +660,7 @@ const VideoCanvas = forwardRef(
           zoomLevel,
           video: vid,
           videoRect,
+          mirrorAxis,
         });
       }
       if (tool === 'angle' && points.length > 0) {
@@ -596,7 +672,7 @@ const VideoCanvas = forwardRef(
         });
       }
       if (selectedIndex >= 0 && selectedIndex < shapes.length && eligible(shapes[selectedIndex])) {
-        const sel = displayed(shapes[selectedIndex]);
+        const sel = displayed(shapes[selectedIndex], videoRect);
         const handles = getHandlesForShape(sel, zoomLevel);
         ctx.fillStyle = 'rgba(99, 102, 241, 0.9)';
         ctx.strokeStyle = 'white';
@@ -609,19 +685,44 @@ const VideoCanvas = forwardRef(
         });
       }
       ctx.restore();
+    };
+
+    useLayoutEffect(() => {
+      drawRef.current = draw;
     });
 
     useEffect(() => {
-      let anim;
-      const tick = () => {
-        draw();
-        anim = requestAnimationFrame(tick);
+      scheduleDraw();
+    }, [
+      scheduleDraw,
+      shapes,
+      currentShape,
+      points,
+      selectedIndex,
+      panX,
+      panY,
+      zoomLevel,
+      mirrored,
+      tool,
+      color,
+      markers,
+      src,
+      lineWidth,
+    ]);
+
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return undefined;
+      const observer = new ResizeObserver(scheduleDraw);
+      observer.observe(container);
+      return () => {
+        observer.disconnect();
+        if (rafIdRef.current) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = 0;
+        }
       };
-      anim = requestAnimationFrame(tick);
-      const observer = new ResizeObserver(draw);
-      if (containerRef.current) observer.observe(containerRef.current);
-      return () => { cancelAnimationFrame(anim); observer.disconnect(); };
-    }, [draw]);
+    }, [scheduleDraw]);
 
     // iPhone Safari treats a finger drag on the video as a text-selection or
     // page-drag gesture and never hands it to the drawing tools. Only a
@@ -816,11 +917,10 @@ const VideoCanvas = forwardRef(
       const pos = getPos(e);
       if (tool === 'free') {
         // Mutate the live points ref directly; the shared `currentShape`
-        // already holds a reference to this array, so the next draw frame
-        // sees the latest points without a state update. (#22)
+        // already holds a reference to this array, so scheduling a canvas
+        // redraw paints the latest points without triggering a React render.
         livePointsRef.current?.push(pos);
-        // Bump a no-op state to trigger re-draw at most once per frame.
-        setCurrentShape((prev) => prev && { ...prev });
+        scheduleDraw();
       } else if (tool === 'vline') {
         // Locked to the starting x, so only the height follows the pointer.
         setCurrentShape((prev) => ({ ...prev, end: { x: prev.start.x, y: pos.y } }));
@@ -966,6 +1066,8 @@ const VideoCanvas = forwardRef(
                 muted
                 onTimeUpdate={handleTimeUpdate}
                 onLoadedMetadata={handleLoadedMetadata}
+                onLoadedData={scheduleDraw}
+                onSeeked={scheduleDraw}
                 onPlay={handlePlayStateChange}
                 onPause={handlePlayStateChange}
               />
@@ -1008,4 +1110,4 @@ const VideoCanvas = forwardRef(
 
 VideoCanvas.displayName = 'VideoCanvas';
 
-export default VideoCanvas;
+export default React.memo(VideoCanvas);

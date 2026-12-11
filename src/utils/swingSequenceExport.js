@@ -56,27 +56,29 @@ export async function generateSwingSequence({
   const totalCaptures = numFrames * rows;
   let captured = 0;
 
-  // Capture all frames
-  const capturedRows = [];
-  for (let row = 0; row < rows; row++) {
-    const ref = refs[row];
-    const times = timeArrays[row];
-    const rowFrames = [];
-
-
-    for (let i = 0; i < numFrames; i++) {
-      const time = times?.[i];
-      const result = time == null ? null : await ref.current?.captureFrameAtTime(time);
-      rowFrames.push(result);
-      captured++;
-      onProgress?.(captured / totalCaptures);
-    }
-
-    // Restore original position
-    // Dedicated capture media leaves editor time and playing state untouched.
-
-    capturedRows.push(rowFrames);
-  }
+  // Capture all frames — reuse one hidden video per side when available, and
+  // run both sides concurrently in comparison mode.
+  const reportProgress = () => {
+    captured++;
+    if (totalCaptures > 0) onProgress?.(captured / totalCaptures);
+  };
+  const capturedRows = await Promise.all(
+    refs.map(async (ref, row) => {
+      const times = timeArrays[row];
+      const rowTimes = Array.from({ length: numFrames }, (_, i) => times?.[i] ?? null);
+      if (ref?.current?.captureFramesAtTimes) {
+        return ref.current.captureFramesAtTimes(rowTimes, reportProgress);
+      }
+      const rowFrames = [];
+      for (let i = 0; i < numFrames; i++) {
+        const time = rowTimes[i];
+        const result = time == null ? null : await ref?.current?.captureFrameAtTime(time);
+        rowFrames.push(result);
+        reportProgress();
+      }
+      return rowFrames;
+    })
+  );
 
   // Determine frame dimensions from the first frame that captured anywhere in
   // the grid — row 0 may lead with an empty cell.

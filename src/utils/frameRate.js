@@ -51,31 +51,141 @@ function rateFromMoov(view, moov) {
   return null;
 }
 
+const MAX_MOOV_BYTES = 32 * 1024 * 1024;
+const MAX_TOP_BOXES = 64;
+
+function parseTopBoxHeader(view, remaining) {
+  if (view.byteLength < 8) return null;
+  let size = view.getUint32(0);
+  const type = String.fromCharCode(
+    view.getUint8(4),
+    view.getUint8(5),
+    view.getUint8(6),
+    view.getUint8(7),
+  );
+  let header = 8;
+  if (size === 1) {
+    if (view.byteLength < 16) return null;
+    size = Number(view.getBigUint64(8));
+    header = 16;
+  } else if (size === 0) {
+    size = remaining;
+  }
+  if (!Number.isFinite(size) || size < header || size > remaining) return null;
+  return { type, size, header };
+}
+
+function parseContentRangeTotal(headerValue) {
+  if (!headerValue) return null;
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(headerValue.trim());
+  if (!match) return null;
+  const total = Number(match[3]);
+  return Number.isSafeInteger(total) && total > 0 ? total : null;
+}
+
 async function readBytes(blob, start, end) {
   return new DataView(await blob.slice(start, end).arrayBuffer());
 }
 
-/** Frame rate from an MP4/MOV container, or null if it can't be read. */
-export async function frameRateFromContainer(src, signal) {
-  try {
-    const blob = await (await fetch(src, { signal })).blob();
-    // Walk top-level box headers without loading the whole file; moov can sit
-    // at the start or the end.
-    let p = 0;
-    while (p + 16 <= blob.size) {
-      const head = await readBytes(blob, p, p + 16);
-      let size = head.getUint32(0);
-      const type = String.fromCharCode(head.getUint8(4), head.getUint8(5), head.getUint8(6), head.getUint8(7));
-      let header = 8;
-      if (size === 1) { size = Number(head.getBigUint64(8)); header = 16; }
-      else if (size === 0) size = blob.size - p;
-      if (size < header) return null;
-      if (type === 'moov') {
-        const view = await readBytes(blob, p, p + size);
-        return rateFromMoov(view, { start: header, end: size });
-      }
-      p += size;
+async function rateFromBlob(blob, signal) {
+  // Walk top-level box headers without loading the whole file; moov can sit
+  // at the start or the end.
+  let p = 0;
+  let steps = 0;
+  while (p + 8 <= blob.size && steps < MAX_TOP_BOXES) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    steps += 1;
+    const head = await readBytes(blob, p, Math.min(p + 16, blob.size));
+    const box = parseTopBoxHeader(head, blob.size - p);
+    if (!box) return null;
+    if (box.type === 'moov') {
+      if (box.size > MAX_MOOV_BYTES) return null;
+      const view = await readBytes(blob, p, p + box.size);
+      return rateFromMoov(view, { start: box.header, end: box.size });
     }
+    p += box.size;
+  }
+  return null;
+}
+
+async function fetchRangeBytes(src, start, end, signal) {
+  const res = await fetch(src, {
+    headers: { Range: `bytes=${start}-${end}` },
+    signal,
+  });
+  if (res.status !== 206) {
+    res.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  return new DataView(await res.arrayBuffer());
+}
+
+async function rateFromHttpRange(src, signal) {
+  try {
+    const firstRes = await fetch(src, {
+      headers: { Range: 'bytes=0-15' },
+      signal,
+    });
+    if (firstRes.status === 200) {
+      // Server ignored Range and sent the entire file — parse it once rather than re-fetching.
+      const blob = await firstRes.blob();
+      return { fallback: false, fps: await rateFromBlob(blob, signal) };
+    }
+    if (firstRes.status !== 206) {
+      firstRes.body?.cancel?.().catch(() => {});
+      return { fallback: true, fps: null };
+    }
+    const totalSize = parseContentRangeTotal(firstRes.headers.get('content-range'));
+    if (!totalSize) {
+      firstRes.body?.cancel?.().catch(() => {});
+      return { fallback: true, fps: null };
+    }
+    let head = new DataView(await firstRes.arrayBuffer());
+    let p = 0;
+    let steps = 0;
+    while (p + 8 <= totalSize && steps < MAX_TOP_BOXES) {
+      steps += 1;
+      if (!head) {
+        const end = Math.min(p + 15, totalSize - 1);
+        head = await fetchRangeBytes(src, p, end, signal);
+        if (!head) return { fallback: true, fps: null };
+      }
+      const box = parseTopBoxHeader(head, totalSize - p);
+      head = null;
+      if (!box) return { fallback: false, fps: null };
+      if (box.type === 'moov') {
+        if (box.size > MAX_MOOV_BYTES) return { fallback: false, fps: null };
+        const moovView = await fetchRangeBytes(src, p, p + box.size - 1, signal);
+        if (!moovView || moovView.byteLength < box.size) return { fallback: true, fps: null };
+        return {
+          fallback: false,
+          fps: rateFromMoov(moovView, { start: box.header, end: box.size }),
+        };
+      }
+      p += box.size;
+    }
+    return { fallback: false, fps: null };
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    return { fallback: true, fps: null };
+  }
+}
+
+/** Frame rate from an MP4/MOV container, or null if it can't be read. */
+export async function frameRateFromContainer(src, signal, file = null) {
+  try {
+    if (file instanceof Blob) {
+      return await rateFromBlob(file, signal);
+    }
+    if (!src) return null;
+    if (typeof src === 'string' && /^https?:\/\//i.test(src)) {
+      const ranged = await rateFromHttpRange(src, signal);
+      if (!ranged.fallback) return ranged.fps;
+    }
+    const res = await fetch(src, { signal });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await rateFromBlob(blob, signal);
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
   }

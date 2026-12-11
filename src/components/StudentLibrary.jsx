@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserPlus, ChevronRight } from 'lucide-react';
+import { UserPlus, ChevronRight, Search, X } from 'lucide-react';
 import { Button } from './ui/Button';
 import EditStudentModal from './EditStudentModal';
 import ConfirmDialog from './ConfirmDialog';
@@ -29,7 +29,9 @@ export default function StudentLibrary({
   onOpenInboxClip,
 }) {
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [pendingDeleteVideo, setPendingDeleteVideo] = useState(null);
   const [drivePickerStudent, setDrivePickerStudent] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
   // Which student's page is open; null shows the name list.
   const [selectedId, setSelectedId] = useState(null);
   const selected = students.find((s) => s.id === selectedId) ?? null;
@@ -45,6 +47,41 @@ export default function StudentLibrary({
     setPendingDelete(null);
     setSelectedId(null);
     onToast?.({ message: `Deleted ${target?.name ?? 'student'}.`, kind: 'info' });
+  };
+
+  const confirmDeleteVideo = () => {
+    if (!pendingDeleteVideo) return;
+    const { studentId, video } = pendingDeleteVideo;
+    if (video.videoId) {
+      deleteVideoBlob(video.videoId).catch(() => {});
+    }
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? { ...s, videos: (s.videos || []).filter((v) => v.id !== video.id) }
+          : s
+      )
+    );
+    setPendingDeleteVideo(null);
+    onToast?.({ message: `Deleted "${video.label || 'Untitled'}".`, kind: 'info' });
+  };
+
+  const handleRenameVideo = (studentId, videoId, newLabel) => {
+    const trimmed = (newLabel || '').trim();
+    if (!trimmed) return;
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              videos: (s.videos || []).map((v) =>
+                v.id === videoId ? { ...v, label: trimmed } : v
+              ),
+            }
+          : s
+      )
+    );
+    onToast?.({ message: `Renamed video to "${trimmed}".`, kind: 'success' });
   };
 
   const saveEditedStudent = (e) => {
@@ -75,6 +112,15 @@ export default function StudentLibrary({
     (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' })
   );
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredStudents = normalizedQuery
+    ? sortedStudents.filter((s) =>
+        [s.name, s.email, s.phone].some((field) =>
+          (field || '').toLowerCase().includes(normalizedQuery)
+        )
+      )
+    : sortedStudents;
+
   return (
     <div className="h-screen w-screen bg-gray-900 text-gray-100 flex flex-col font-sans relative">
       <DrivePickerModal
@@ -100,6 +146,17 @@ export default function StudentLibrary({
         onCancel={() => setPendingDelete(null)}
         onConfirm={confirmDelete}
       />
+      <ConfirmDialog
+        open={!!pendingDeleteVideo}
+        title="Delete saved video?"
+        message={
+          pendingDeleteVideo
+            ? `This removes the video from ${pendingDeleteVideo.studentName || 'this student'}'s library. This can't be undone.`
+            : ''
+        }
+        onCancel={() => setPendingDeleteVideo(null)}
+        onConfirm={confirmDeleteVideo}
+      />
       <header className="h-16 border-b border-gray-800 flex items-center px-6 justify-between bg-gray-800">
         <div className="flex items-center gap-3">
           <img
@@ -123,6 +180,10 @@ export default function StudentLibrary({
             onDelete={() => setPendingDelete({ id: selected.id, name: selected.name })}
             onUpdateNotes={(text) => handleUpdateNotes(selected.id, text)}
             onOpenVideo={onOpenVideo}
+            onRenameVideo={(videoId, label) => handleRenameVideo(selected.id, videoId, label)}
+            onDeleteVideo={(video) =>
+              setPendingDeleteVideo({ studentId: selected.id, studentName: selected.name, video })
+            }
             onBrowseDrive={() => setDrivePickerStudent(selected)}
             isSignedIn={isSignedIn}
           />
@@ -177,19 +238,51 @@ export default function StudentLibrary({
             {sortedStudents.length === 0 ? (
               <p className="text-sm text-gray-500 text-center">No students yet.</p>
             ) : (
-              <ul className="bg-gray-800 rounded-xl border border-gray-700 divide-y divide-gray-700 overflow-hidden">
-                {sortedStudents.map((student) => (
-                  <li key={student.id}>
+              <>
+                <div className="relative mb-4">
+                  <Search
+                    size={16}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search students..."
+                    aria-label="Search students"
+                    className="w-full bg-gray-800 border border-gray-700 rounded-xl pl-10 pr-9 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
+                  />
+                  {searchQuery && (
                     <button
-                      onClick={() => setSelectedId(student.id)}
-                      className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-gray-700/60 transition-colors"
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-200 rounded"
                     >
-                      <span className="font-medium">{student.name || 'Unnamed student'}</span>
-                      <ChevronRight size={18} className="text-gray-500" />
+                      <X size={15} />
                     </button>
-                  </li>
-                ))}
-              </ul>
+                  )}
+                </div>
+                {filteredStudents.length === 0 ? (
+                  <p className="text-sm text-gray-500 text-center py-6">
+                    No students match &ldquo;{searchQuery.trim()}&rdquo;.
+                  </p>
+                ) : (
+                  <ul className="bg-gray-800 rounded-xl border border-gray-700 divide-y divide-gray-700 overflow-hidden">
+                    {filteredStudents.map((student) => (
+                      <li key={student.id}>
+                        <button
+                          onClick={() => setSelectedId(student.id)}
+                          className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-gray-700/60 transition-colors"
+                        >
+                          <span className="font-medium">{student.name || 'Unnamed student'}</span>
+                          <ChevronRight size={18} className="text-gray-500" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
           </div>
         )}

@@ -47,16 +47,18 @@ function measureByPlayback(src, signal) {
 }
 
 /** Frame rate of a video source, or null while unknown or unmeasurable. */
-export default function useFrameRate(src) {
+export default function useFrameRate(src, file = null) {
   const [result, setResult] = useState({ src: null, fps: null });
   useEffect(() => {
     if (!src) return undefined;
     const controller = new AbortController();
     (async () => {
-      const fps = (await frameRateFromContainer(src, controller.signal)) ?? (await measureByPlayback(src, controller.signal));
+      const fps =
+        (await frameRateFromContainer(src, controller.signal, file)) ??
+        (await measureByPlayback(src, controller.signal));
       if (!controller.signal.aborted) setResult({ src, fps });
     })().catch(() => {});
     return () => controller.abort();
-  }, [src]);
+  }, [src, file]);
   return result.src === src ? result.fps : null;
 }

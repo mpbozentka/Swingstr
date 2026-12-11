@@ -1,9 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell, dialog } from 'electron'
 import { createServer } from 'node:http'
-import { existsSync } from 'node:fs'
-import { readFile, writeFile, readdir, unlink, stat, rename, copyFile } from 'node:fs/promises'
-import { readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
-import { cp } from 'node:fs/promises'
+import { existsSync, createReadStream, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
+import { readFile, writeFile, readdir, unlink, stat, rename, copyFile, cp, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cancelYouTubeDownload, downloadYouTubeClip } from './youtube.js'
@@ -53,17 +51,22 @@ function settingsPath() {
   return path.join(app.getPath('userData'), 'settings.json')
 }
 
+let cachedSettings = null
+
 function readSettings() {
+  if (cachedSettings !== null) return cachedSettings
   try {
-    return JSON.parse(readFileSync(settingsPath(), 'utf8')) || {}
+    cachedSettings = JSON.parse(readFileSync(settingsPath(), 'utf8')) || {}
   } catch {
-    return {}
+    cachedSettings = {}
   }
+  return cachedSettings
 }
 
 function writeSettings(next) {
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeFileSync(settingsPath(), JSON.stringify(next, null, 2))
+  cachedSettings = next && typeof next === 'object' ? { ...next } : {}
 }
 
 function libraryDir() {
@@ -86,6 +89,14 @@ let knownStudentsMtime = null
 function studentsMtime() {
   try {
     return statSync(studentsPath()).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+async function studentsMtimeAsync() {
+  try {
+    return (await stat(studentsPath())).mtimeMs
   } catch {
     return null
   }
@@ -158,12 +169,16 @@ async function findVideoFiles(videoId) {
   return files.filter((full) => path.basename(full).includes(id))
 }
 
+let ensuredLibraryDir = null
+
 function ensureLibrarySync() {
+  const dir = libraryDir()
+  if (ensuredLibraryDir === dir) return
   mkdirSync(videosDir(), { recursive: true })
   mkdirSync(youtubeDir(), { recursive: true })
   mkdirSync(xDir(), { recursive: true })
   mkdirSync(inboxDir(), { recursive: true })
-  const readme = path.join(libraryDir(), 'README.txt')
+  const readme = path.join(dir, 'README.txt')
   if (!existsSync(readme)) {
     writeFileSync(
       readme,
@@ -182,16 +197,118 @@ function ensureLibrarySync() {
       ].join('\n')
     )
   }
+  ensuredLibraryDir = dir
 }
 
-function sendFile(res, filePath) {
-  readFile(filePath)
-    .then((buf) => {
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream' })
-      res.end(buf)
+function libraryPlayUrl(relPath) {
+  const posixRel = relPath.split(path.sep).join('/')
+  const encoded = posixRel.split('/').map((seg) => encodeURIComponent(seg)).join('/')
+  return `http://127.0.0.1:${PORT}/_library/${encoded}`
+}
+
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || !rangeHeader.startsWith('bytes=')) return null
+  const spec = rangeHeader.slice('bytes='.length).split(',')[0].trim()
+  const dash = spec.indexOf('-')
+  if (dash === -1) return 'invalid'
+  const startStr = spec.slice(0, dash).trim()
+  const endStr = spec.slice(dash + 1).trim()
+  let start
+  let end
+  if (startStr === '') {
+    const suffix = Number(endStr)
+    if (!Number.isInteger(suffix) || suffix <= 0) return 'invalid'
+    if (totalSize === 0) return 'invalid'
+    start = Math.max(0, totalSize - suffix)
+    end = totalSize - 1
+  } else {
+    start = Number(startStr)
+    if (!Number.isInteger(start) || start < 0) return 'invalid'
+    if (endStr === '') {
+      end = totalSize - 1
+    } else {
+      end = Number(endStr)
+      if (!Number.isInteger(end) || end < start) return 'invalid'
+    }
+    if (totalSize === 0 || start >= totalSize) return 'invalid'
+    end = Math.min(end, totalSize - 1)
+  }
+  return { start, end }
+}
+
+function sendFile(req, res, filePath) {
+  const method = (req.method || 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' })
+    res.end()
+    return
+  }
+  stat(filePath)
+    .then((info) => {
+      if (!info.isFile()) {
+        res.writeHead(404)
+        res.end('Not found')
+        return
+      }
+      const size = info.size
+      const contentType = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream'
+      const rangeHeader = req.headers?.range
+
+      let streamOpts = null
+      if (rangeHeader) {
+        const parsed = parseByteRange(rangeHeader, size)
+        if (parsed === 'invalid') {
+          res.writeHead(416, {
+            'Content-Range': `bytes */${size}`,
+            'Accept-Ranges': 'bytes',
+          })
+          res.end()
+          return
+        }
+        if (parsed) {
+          const chunkLength = parsed.end - parsed.start + 1
+          res.writeHead(206, {
+            'Content-Type': contentType,
+            'Content-Range': `bytes ${parsed.start}-${parsed.end}/${size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': chunkLength,
+          })
+          if (method === 'HEAD') {
+            res.end()
+            return
+          }
+          streamOpts = { start: parsed.start, end: parsed.end }
+        }
+      }
+
+      if (!streamOpts) {
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': size,
+        })
+        if (method === 'HEAD' || size === 0) {
+          res.end()
+          return
+        }
+      }
+
+      const stream = streamOpts ? createReadStream(filePath, streamOpts) : createReadStream(filePath)
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.writeHead(500)
+          res.end('Server error')
+        } else if (!res.destroyed) {
+          res.destroy()
+        }
+      })
+      res.on('close', () => {
+        if (!stream.destroyed) stream.destroy()
+      })
+      stream.pipe(res)
     })
     .catch((err) => {
-      if (err.code === 'ENOENT') {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
         res.writeHead(404)
         res.end('Not found')
         return
@@ -252,7 +369,14 @@ function sendIndex(res) {
 function startServer() {
   return new Promise((resolve, reject) => {
     server = createServer((req, res) => {
-      const urlPath = decodeURIComponent((req.url || '/').split('?')[0])
+      let urlPath
+      try {
+        urlPath = decodeURIComponent((req.url || '/').split('?')[0])
+      } catch {
+        res.writeHead(400)
+        res.end('Bad request')
+        return
+      }
 
       if (urlPath.startsWith('/_library/')) {
         const libRoot = libraryDir()
@@ -264,7 +388,28 @@ function startServer() {
           res.end()
           return
         }
-        sendFile(res, filePath)
+        Promise.all([
+          realpath(libRoot).catch(() => path.resolve(libRoot)),
+          realpath(filePath),
+        ])
+          .then(([realRoot, realTarget]) => {
+            const realRel = path.relative(realRoot, realTarget)
+            if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
+              res.writeHead(403)
+              res.end()
+              return
+            }
+            sendFile(req, res, realTarget)
+          })
+          .catch((err) => {
+            if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+              res.writeHead(404)
+              res.end('Not found')
+              return
+            }
+            res.writeHead(500)
+            res.end('Server error')
+          })
         return
       }
 
@@ -442,6 +587,11 @@ function registerIpc() {
     event.returnValue = current !== null && current !== knownStudentsMtime
   })
 
+  ipcMain.handle('library-changed-since-load-async', async () => {
+    const current = await studentsMtimeAsync()
+    return current !== null && current !== knownStudentsMtime
+  })
+
   ipcMain.on('library-info', (event) => {
     event.returnValue = { dir: libraryDir(), isDefault: libraryDir() === defaultLibraryDir() }
   })
@@ -475,6 +625,7 @@ function registerIpc() {
     }
     writeSettings({ ...readSettings(), libraryDir: target })
     knownStudentsMtime = null
+    ensuredLibraryDir = null
     ensureLibrarySync()
     return { dir: target, mode }
   })
@@ -483,24 +634,28 @@ function registerIpc() {
     const { libraryDir: _omit, ...rest } = readSettings()
     writeSettings(rest)
     knownStudentsMtime = null
+    ensuredLibraryDir = null
     ensureLibrarySync()
     return { dir: libraryDir() }
   })
 
   ipcMain.handle('list-inbox', async () => {
     ensureLibrarySync()
-    const names = await readdir(inboxDir()).catch(() => [])
-    const items = []
-    for (const name of names) {
-      if (name.startsWith('.') || !VIDEO_EXT.test(name)) continue
-      try {
-        const info = await stat(path.join(inboxDir(), name))
-        if (info.isFile()) items.push({ name, size: info.size, mtimeMs: info.mtimeMs })
-      } catch {
-        // Vanished mid-listing (filed on the other Mac).
-      }
-    }
-    return items.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const dir = inboxDir()
+    const names = await readdir(dir).catch(() => [])
+    const candidates = names.filter((name) => !name.startsWith('.') && VIDEO_EXT.test(name))
+    const results = await Promise.all(
+      candidates.map(async (name) => {
+        try {
+          const info = await stat(path.join(dir, name))
+          return info.isFile() ? { name, size: info.size, mtimeMs: info.mtimeMs } : null
+        } catch {
+          // Vanished mid-listing (filed on the other Mac).
+          return null
+        }
+      })
+    )
+    return results.filter(Boolean).sort((a, b) => b.mtimeMs - a.mtimeMs)
   })
 
   function inboxFile(name) {
@@ -512,6 +667,19 @@ function registerIpc() {
   ipcMain.handle('load-inbox-video', async (_event, name) => {
     const buf = await readFile(inboxFile(name))
     return { buffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), name: path.basename(name) }
+  })
+
+  ipcMain.handle('get-inbox-video-url', async (_event, name) => {
+    ensureLibrarySync()
+    const file = inboxFile(name)
+    const info = await stat(file).catch(() => null)
+    if (!info?.isFile()) return null
+    const base = path.basename(file)
+    return {
+      url: `http://127.0.0.1:${PORT}/_library/Inbox/${encodeURIComponent(base)}`,
+      name: base,
+      localRelPath: `Inbox/${base}`,
+    }
   })
 
   // Filed clips go to the Trash, not straight to deletion, in case of a slip.
@@ -568,6 +736,60 @@ function registerIpc() {
     }
   })
 
+  ipcMain.handle('get-video-url', async (_event, videoId) => {
+    ensureLibrarySync()
+    const [match] = await findVideoFiles(videoId)
+    if (!match) return null
+    const relPath = path.relative(libraryDir(), match).split(path.sep).join('/')
+    if (!relPath || relPath.startsWith('..') || path.isAbsolute(relPath)) return null
+    return {
+      url: libraryPlayUrl(relPath),
+      name: path.basename(match),
+      localRelPath: relPath,
+    }
+  })
+
+  ipcMain.handle('copy-library-video', async (_event, videoId, sourceRelPath, meta) => {
+    ensureLibrarySync()
+    if (typeof sourceRelPath !== 'string' || !sourceRelPath || sourceRelPath.includes('\0')) {
+      throw new Error('Invalid library video path.')
+    }
+    if (path.isAbsolute(sourceRelPath) || sourceRelPath.startsWith('/') || sourceRelPath.startsWith('\\')) {
+      throw new Error('Library video path must be relative.')
+    }
+    const segments = sourceRelPath.split(/[/\\]/)
+    if (segments.some((seg) => seg === '..')) {
+      throw new Error('Library video path cannot traverse outside the library.')
+    }
+    const libRoot = libraryDir()
+    const candidate = path.resolve(libRoot, sourceRelPath)
+    const rel = path.relative(libRoot, candidate)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error('Library video path escapes the library folder.')
+    }
+    const realRoot = await realpath(libRoot)
+    const realSource = await realpath(candidate).catch(() => null)
+    if (!realSource) throw new Error('Source video was not found in the Swingstr Library.')
+    const realRel = path.relative(realRoot, realSource)
+    if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
+      throw new Error('Library video symlink escapes the library folder.')
+    }
+    const info = await stat(realSource).catch(() => null)
+    if (!info?.isFile()) throw new Error('Source video is not a file.')
+
+    const safeId = String(videoId).replace(/[^a-zA-Z0-9._-]/g, '')
+    const rawExt = path.extname(realSource)
+    const safeExt = /^\.[a-z0-9]+$/i.test(rawExt) ? rawExt.toLowerCase() : '.mp4'
+    const folder = path.join(videosDir(), safeSegment(meta?.studentName, 'Unfiled'))
+    mkdirSync(folder, { recursive: true })
+    const label = safeSegment(meta?.label, '')
+    const target = path.join(folder, `${label ? `${label}__` : ''}${safeId}${safeExt}`)
+    if (path.resolve(target) !== realSource) {
+      await copyFile(realSource, target)
+    }
+    return target
+  })
+
   ipcMain.handle('delete-video', async (_event, videoId) => {
     ensureLibrarySync()
     const matches = await findVideoFiles(videoId)
@@ -588,6 +810,7 @@ function registerIpc() {
     return {
       playUrl: `http://127.0.0.1:${PORT}/_library/${folder}/${encodeURIComponent(result.fileName)}`,
       fileName: result.fileName,
+      localRelPath: `${folder}/${result.fileName}`,
     }
   })
 

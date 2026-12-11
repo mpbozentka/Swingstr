@@ -63,23 +63,55 @@ export function renderShape(ctx, shape, { zoomLevel, video, videoRect, mirrorAxi
       ctx.beginPath();
       ctx.ellipse(cX, cY, rX, rY, 0, 0, 2 * Math.PI);
       ctx.clip();
-      ctx.filter = `blur(${blurPx}px)`;
-      if (video && videoRect) {
+      if (video && videoRect && videoRect.w > 0 && videoRect.h > 0 && rX > 0 && rY > 0) {
+        ctx.save();
+        ctx.filter = `blur(${blurPx}px)`;
         try {
-          if (mirrorAxis != null) { ctx.translate(2 * mirrorAxis, 0); ctx.scale(-1, 1); }
-          ctx.drawImage(
-            video,
-            videoRect.x,
-            videoRect.y,
-            videoRect.w,
-            videoRect.h
-          );
+          if (mirrorAxis != null) {
+            ctx.translate(2 * mirrorAxis, 0);
+            ctx.scale(-1, 1);
+          }
+          const srcW = video.videoWidth || video.width || 0;
+          const srcH = video.videoHeight || video.height || 0;
+          if (srcW > 0 && srcH > 0) {
+            const pad = Math.ceil(blurPx * 3);
+            const drawCX = mirrorAxis != null ? 2 * mirrorAxis - cX : cX;
+            const scaleX = srcW / videoRect.w;
+            const scaleY = srcH / videoRect.h;
+            const sx0 = Math.max(0, Math.min(srcW, Math.floor((drawCX - rX - pad - videoRect.x) * scaleX)));
+            const sy0 = Math.max(0, Math.min(srcH, Math.floor((cY - rY - pad - videoRect.y) * scaleY)));
+            const sx1 = Math.max(0, Math.min(srcW, Math.ceil((drawCX + rX + pad - videoRect.x) * scaleX)));
+            const sy1 = Math.max(0, Math.min(srcH, Math.ceil((cY + rY + pad - videoRect.y) * scaleY)));
+            const sw = sx1 - sx0;
+            const sh = sy1 - sy0;
+            if (sw > 0 && sh > 0) {
+              ctx.drawImage(
+                video,
+                sx0,
+                sy0,
+                sw,
+                sh,
+                videoRect.x + sx0 / scaleX,
+                videoRect.y + sy0 / scaleY,
+                sw / scaleX,
+                sh / scaleY
+              );
+            }
+          } else {
+            ctx.drawImage(
+              video,
+              videoRect.x,
+              videoRect.y,
+              videoRect.w,
+              videoRect.h
+            );
+          }
         } catch (e) {
           console.warn('Blur drawImage failed (e.g. CORS):', e.message);
+        } finally {
+          ctx.restore();
         }
       }
-      ctx.filter = 'none';
-      if (mirrorAxis != null) { ctx.scale(-1, 1); ctx.translate(-2 * mirrorAxis, 0); }
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
       ctx.lineWidth = 1 / zoomLevel;
       ctx.stroke();

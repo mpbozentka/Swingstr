@@ -6,8 +6,9 @@ import UrlPromptModal from './components/UrlPromptModal';
 import { NEW_STUDENT } from './components/SaveModal';
 
 import {
-  loadStudents, saveStudents, saveVideoBlob, loadVideoBlob, videoSavingEnabled, libraryLoadError,
-  libraryChangedElsewhere, inboxAvailable, listInbox, loadInboxVideo, removeInboxVideo,
+  loadStudents, saveStudents, saveVideoBlob, loadVideoBlob, loadVideoUrl, copyLibraryVideo,
+  videoSavingEnabled, libraryLoadError, checkLibraryChangedElsewhere,
+  inboxAvailable, listInbox, loadInboxVideo, loadInboxVideoUrl, removeInboxVideo,
 } from './utils/storage';
 import { useDebouncedEffect } from './hooks/useDebouncedEffect';
 import { useVideoSources } from './hooks/useVideoSources';
@@ -34,12 +35,26 @@ export default function Swingstr() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [zooms, setZooms] = useState({ left: 1.0, right: 1.0 });
 
-  const [globalTime, setGlobalTime] = useState(0);
-  const [globalDuration, setGlobalDuration] = useState(0);
-  // Reading the playhead from this ref instead of `globalTime` keeps the
-  // marker-step callback from being rebuilt on every timeupdate.
-  const globalTimeRef = useRef(0);
-  useEffect(() => { globalTimeRef.current = globalTime; }, [globalTime]);
+  // Playhead clock lives in an external store so only the Timeline re-renders
+  // on timeupdate — keeping App, AnalyzerView, and both VideoCanvases quiet.
+  const [playheadStore] = useState(() => {
+    let snapshot = { time: 0, duration: 0 };
+    const listeners = new Set();
+    return {
+      getSnapshot: () => snapshot,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      set: (time, duration = snapshot.duration) => {
+        const nextTime = Number.isFinite(time) ? time : 0;
+        const nextDuration = Number.isFinite(duration) ? duration : 0;
+        if (nextTime === snapshot.time && nextDuration === snapshot.duration) return;
+        snapshot = { time: nextTime, duration: nextDuration };
+        listeners.forEach((l) => l());
+      },
+    };
+  });
 
   const [students, setStudents] = useState(() => loadStudents());
   // Read once at startup: if the library file couldn't be read, saving stays
@@ -67,21 +82,21 @@ export default function Swingstr() {
   const handleSourceClear = useCallback((side) => {
     setSyncPoints((prev) => ({ ...prev, [side]: null }));
     if (side === activeScreen) {
-      setGlobalTime(0);
-      setGlobalDuration(0);
+      playheadStore.set(0, 0);
       setIsPlaying(false);
     }
-  }, [activeScreen]);
+  }, [activeScreen, playheadStore]);
 
   const googleAuth = useGoogleAuth();
 
   const {
     leftVideo, rightVideo, leftFile, rightFile,
+    leftLocalPath, rightLocalPath,
     leftDriveFileId, rightDriveFileId,
-    handleUpload, handleUrlUpload: setUrlSource, handleDriveLoad, handleClearVideo,
+    handleUpload, handleUrlUpload: setUrlSource, handleDriveLoad, handleLibraryStream, handleClearVideo,
   } = useVideoSources({ onClear: handleSourceClear });
-  const leftFps = useFrameRate(leftVideo);
-  const rightFps = useFrameRate(rightVideo);
+  const leftFps = useFrameRate(leftVideo, leftFile);
+  const rightFps = useFrameRate(rightVideo, rightFile);
 
   const requestUrlUpload = useCallback((side) => {
     setUrlPromptSide(side);
@@ -113,30 +128,51 @@ export default function Swingstr() {
   // written back to that swing and nowhere else. Cleared when any other video
   // is loaded into the pane.
   const paneSwingRef = useRef({ left: null, right: null });
+  const [paneSwings, setPaneSwings] = useState({ left: null, right: null });
   const pendingSwingRef = useRef({ left: null, right: null });
   const paneSwing = useCallback((side) => paneSwingRef.current[side], []);
+  const setPaneSwing = useCallback((side, swingId) => {
+    paneSwingRef.current[side] = swingId;
+    setPaneSwings((prev) => (prev[side] === swingId ? prev : { ...prev, [side]: swingId }));
+  }, []);
   // Which phone Inbox clip each pane is showing, so saving it to a student
   // can clear it from the Inbox. Same pending/current pattern as above.
   const paneInboxRef = useRef({ left: null, right: null });
   const pendingInboxRef = useRef({ left: null, right: null });
   const [inbox, setInbox] = useState([]);
 
+  // Sync the timeline clock whenever the user switches the active pane.
+  useEffect(() => {
+    const pane = (activeScreen === 'left' ? leftRef : rightRef).current;
+    playheadStore.set(pane?.currentTime ?? 0, pane?.duration ?? 0);
+  }, [activeScreen, playheadStore]);
+
   // Opens a video saved on a student's page into the analyzer. Each record
-  // type lives somewhere different: app storage, Google Drive, or a web link.
+  // type lives somewhere different: desktop disk stream, app storage, Google
+  // Drive, or a web link.
   const openSavedVideo = useCallback(async (side, video) => {
     const saved = { markers: video.markers ?? [], drawings: video.drawings ?? [] };
     const currentSrc = side === 'left' ? leftVideo : rightVideo;
-    // Reopening a web link that's already in the pane won't reload it, so
-    // nothing would trigger the restore. Hand it over directly instead.
-    const sameSource = video.source === 'remote' && video.remoteUrl === currentSrc;
+    let sameSource = video.source === 'remote' && video.remoteUrl === currentSrc;
     pendingRestoreRef.current[side] = sameSource ? null : saved;
     pendingSwingRef.current[side] = sameSource ? null : video.id;
     try {
       if (video.source === 'idb') {
-        const blob = await loadVideoBlob(video.videoId);
-        if (!blob) throw new Error("the saved file wasn't found");
-        const file = new File([blob], video.label || 'saved-video.mp4', { type: blob.type || 'video/mp4' });
-        handleUpload(side, { target: { files: [file] } });
+        const streamed = await loadVideoUrl(video.videoId);
+        if (streamed?.url) {
+          if (streamed.url === currentSrc) {
+            sameSource = true;
+            pendingRestoreRef.current[side] = null;
+            pendingSwingRef.current[side] = null;
+          } else {
+            handleLibraryStream(side, streamed.url, streamed.localRelPath ?? null);
+          }
+        } else {
+          const blob = await loadVideoBlob(video.videoId);
+          if (!blob) throw new Error("the saved file wasn't found");
+          const file = new File([blob], video.label || 'saved-video.mp4', { type: blob.type || 'video/mp4' });
+          handleUpload(side, { target: { files: [file] } });
+        }
       } else if (video.source === 'drive') {
         const blob = await streamDriveFile(video.driveFileId);
         handleDriveLoad(side, blob, video.driveFileId);
@@ -155,7 +191,7 @@ export default function Swingstr() {
       return;
     }
     if (sameSource) {
-      paneSwingRef.current[side] = video.id;
+      setPaneSwing(side, video.id);
       clearMarkers(side);
       saved.markers.forEach((m) => handleSetMarker(side, m.index, m.time));
       pendingShapesRef.current[side] = saved.drawings;
@@ -165,7 +201,7 @@ export default function Swingstr() {
     setActiveScreen(side);
     setView('analyze');
     return true;
-  }, [handleUpload, handleDriveLoad, setUrlSource, streamDriveFile, leftVideo, rightVideo, clearMarkers, handleSetMarker]);
+  }, [handleUpload, handleDriveLoad, handleLibraryStream, setUrlSource, streamDriveFile, leftVideo, rightVideo, clearMarkers, handleSetMarker, setPaneSwing]);
 
   // P-markers are timestamps into one particular swing. Loading a new video
   // into a side clears that side's markers; the other side keeps its own, so
@@ -173,7 +209,7 @@ export default function Swingstr() {
   // A swing opened from the library brings its own checkpoints back.
   const resetSide = useCallback((side) => {
     clearMarkers(side);
-    paneSwingRef.current[side] = pendingSwingRef.current[side];
+    setPaneSwing(side, pendingSwingRef.current[side]);
     pendingSwingRef.current[side] = null;
     paneInboxRef.current[side] = pendingInboxRef.current[side];
     pendingInboxRef.current[side] = null;
@@ -182,7 +218,7 @@ export default function Swingstr() {
     pendingRestoreRef.current[side] = null;
     saved.markers.forEach((m) => handleSetMarker(side, m.index, m.time));
     pendingShapesRef.current[side] = saved.drawings;
-  }, [clearMarkers, handleSetMarker]);
+  }, [clearMarkers, handleSetMarker, setPaneSwing]);
   useEffect(() => { resetSide('left'); }, [leftVideo, resetSide]);
   useEffect(() => { resetSide('right'); }, [rightVideo, resetSide]);
 
@@ -246,6 +282,7 @@ export default function Swingstr() {
   // Pick up changes the other Mac made through the shared library folder,
   // and new clips arriving in the phone Inbox.
   const knownInboxRef = useRef(null);
+  const lastInboxSigRef = useRef('');
   const refreshInbox = useCallback(async () => {
     if (!inboxAvailable()) return;
     try {
@@ -258,7 +295,11 @@ export default function Swingstr() {
         }
       }
       knownInboxRef.current = names;
-      setInbox(items);
+      const sig = items.map((item) => `${item.name}:${item.size}:${item.mtimeMs}`).join('|');
+      if (sig !== lastInboxSigRef.current) {
+        lastInboxSigRef.current = sig;
+        setInbox(items);
+      }
     } catch (err) {
       console.warn('[inbox] listing failed', err);
     }
@@ -267,8 +308,8 @@ export default function Swingstr() {
   useEffect(() => {
     if (!videoSavingEnabled() || libraryError) return undefined;
     refreshInbox();
-    const timer = setInterval(() => {
-      if (libraryChangedElsewhere()) reloadStudentsFromDisk();
+    const timer = setInterval(async () => {
+      if (await checkLibraryChangedElsewhere()) reloadStudentsFromDisk();
       refreshInbox();
     }, 5000);
     return () => clearInterval(timer);
@@ -276,20 +317,26 @@ export default function Swingstr() {
 
   const openInboxClip = useCallback(async (side, name) => {
     try {
-      const file = await loadInboxVideo(name);
       pendingInboxRef.current[side] = name;
       pendingSwingRef.current[side] = null;
       pendingRestoreRef.current[side] = null;
-      handleUpload(side, { target: { files: [file] } });
+      const streamed = await loadInboxVideoUrl(name);
+      if (streamed?.url) {
+        handleLibraryStream(side, streamed.url, streamed.localRelPath ?? null);
+      } else {
+        const file = await loadInboxVideo(name);
+        handleUpload(side, { target: { files: [file] } });
+      }
     } catch (err) {
       console.error('[inbox] open failed', err);
+      pendingInboxRef.current[side] = null;
       setToast({ message: `Couldn't open ${name}: ${err.message}`, kind: 'error' });
       return;
     }
     if (side === 'right') setLayout('split');
     setActiveScreen(side);
     setView('analyze');
-  }, [handleUpload]);
+  }, [handleUpload, handleLibraryStream]);
 
   const handleSetSyncPoint = useCallback((side) => {
     const ref = side === 'left' ? leftRef : rightRef;
@@ -335,7 +382,7 @@ export default function Swingstr() {
   // Step to the neighbouring checkpoint in `direction`. The 0.05s dead zone
   // keeps a marker we're already parked on from counting as "the next one".
   const stepMarker = ((direction) => {
-    const now = globalTimeRef.current;
+    const now = playheadStore.getSnapshot().time;
     const list = markers[activeScreen].filter((m) => !(sync || workflow.comparison.mode === 'aligned') || markers[activeScreen === 'left' ? 'right' : 'left'].some((other) => other.index === m.index));
     const candidates = direction > 0
       ? list.filter((m) => m.time > now + 0.05).sort((a, b) => a.time - b.time)
@@ -450,9 +497,8 @@ export default function Swingstr() {
   }, [activeScreen]);
 
   const handleTimeUpdate = useCallback((time, dur) => {
-    setGlobalTime(time);
-    setGlobalDuration(dur);
-  }, []);
+    playheadStore.set(time, dur);
+  }, [playheadStore]);
 
   // Keep isPlaying honest: the active video reports every play/pause, whoever
   // caused it. Without this, drawing on a playing video left the app thinking
@@ -479,7 +525,7 @@ export default function Swingstr() {
     const trim = trims[activeScreen];
     if (trim.start != null) t = Math.max(trim.start, t);
     if (trim.end != null) t = Math.min(trim.end, t);
-    setGlobalTime(t);
+    playheadStore.set(t);
     if (sync) {
       leftRef.current?.seekTo(activeScreen === 'right' && hasSyncOffset ? t + syncOffset : t);
       rightRef.current?.seekTo(activeScreen === 'left' && hasSyncOffset ? Math.max(0, t - syncOffset) : t);
@@ -498,6 +544,7 @@ export default function Swingstr() {
   const saveSwing = useCallback(async (side, { studentId, newStudentName, label }) => {
     if (!videoSavingEnabled()) throw new Error('Video saving is available only in the desktop app.');
     const targetFile = side === 'left' ? leftFile : rightFile;
+    const targetLocalPath = side === 'left' ? leftLocalPath : rightLocalPath;
     const targetVideo = side === 'left' ? leftVideo : rightVideo;
     const targetDriveFileId = side === 'left' ? leftDriveFileId : rightDriveFileId;
     if (!targetVideo) throw new Error('Open a video in that pane first.');
@@ -513,18 +560,23 @@ export default function Swingstr() {
       date: new Date().toLocaleDateString(),
       ...captureAnnotations(side),
     };
+    const hasLocalSource = Boolean(targetFile || targetLocalPath);
     // Drive videos store only the file ID — re-fetched from Drive on demand.
-    // Local uploads go to the desktop library. Remote URLs stored as-is.
+    // Local uploads and streamed library/download clips copy into the desktop
+    // student folder. Remote URLs stay as links.
     const record = targetDriveFileId
       ? { ...baseRecord, driveFileId: targetDriveFileId, source: 'drive' }
-      : targetFile
+      : hasLocalSource
         ? { ...baseRecord, videoId, source: 'idb' }
         : { ...baseRecord, remoteUrl: targetVideo, source: 'remote' };
 
+    const meta = { studentName: existing?.name ?? newStudentName, label };
     if (targetFile) {
       // The student's name and the clip label shape the on-disk path in the
       // desktop app, so the file is findable in Finder without the app.
-      await saveVideoBlob(videoId, targetFile, { studentName: existing?.name ?? newStudentName, label });
+      await saveVideoBlob(videoId, targetFile, meta);
+    } else if (targetLocalPath) {
+      await copyLibraryVideo(videoId, targetLocalPath, meta);
     }
 
     const savedStudentId = existing ? existing.id : newId();
@@ -536,15 +588,44 @@ export default function Swingstr() {
         { id: savedStudentId, name: newStudentName, email: '', phone: '', notes: '', videos: [record] },
       ]);
     }
-    paneSwingRef.current[side] = record.id;
+    setPaneSwing(side, record.id);
     // A filed phone clip now lives under the student, so it leaves the Inbox.
     const inboxName = paneInboxRef.current[side];
-    if (targetFile && inboxName) {
+    if (hasLocalSource && inboxName) {
       paneInboxRef.current[side] = null;
       removeInboxVideo(inboxName).then(refreshInbox).catch((err) => console.warn('[inbox] remove failed', err));
     }
     return { studentId: savedStudentId, record };
-  }, [students, captureAnnotations, leftFile, rightFile, leftVideo, rightVideo, leftDriveFileId, rightDriveFileId, refreshInbox]);
+  }, [students, captureAnnotations, leftFile, rightFile, leftLocalPath, rightLocalPath, leftVideo, rightVideo, leftDriveFileId, rightDriveFileId, refreshInbox, setPaneSwing]);
+
+  const activeSwingId = paneSwings[activeScreen];
+  const currentSwing = (() => {
+    if (!activeSwingId) return null;
+    const student = students.find((s) => s.videos?.some((v) => v.id === activeSwingId));
+    const swing = student?.videos?.find((v) => v.id === activeSwingId);
+    return swing ? { studentId: student.id, studentName: student.name, swingId: swing.id, label: swing.label } : null;
+  })();
+
+  const updateCurrentSwing = useCallback(() => {
+    if (!currentSwing) return;
+    const annotations = captureAnnotations(activeScreen);
+    setStudents((prev) => prev.map((s) => (
+      s.id !== currentSwing.studentId
+        ? s
+        : { ...s, videos: (s.videos || []).map((v) => (v.id === currentSwing.swingId ? { ...v, ...annotations } : v)) }
+    )));
+    setShowSaveModal(false);
+    setSaveData({ studentId: '', label: '', newStudentName: '' });
+    setToast({ message: `Updated "${currentSwing.label}".`, kind: 'success' });
+  }, [currentSwing, captureAnnotations, activeScreen]);
+
+  const openLibrary = useCallback(() => {
+    workflow.pauseComparison();
+    leftRef.current?.pause();
+    rightRef.current?.pause();
+    setIsPlaying(false);
+    setView('library');
+  }, [workflow]);
 
   const saveToStudent = useCallback(async () => {
     if (!videoSavingEnabled()) return;
@@ -596,11 +677,15 @@ export default function Swingstr() {
     };
   }, []);
 
+  // Keep one stable keydown listener mounted for the life of the app, reading
+  // the latest handlers from a ref instead of tearing down on every render.
+  const keyDownRef = useRef(null);
   useEffect(() => {
     const isTextish = (el) =>
       !!el && (el.matches?.(':where(input, textarea, select, [contenteditable=""], [contenteditable="true"])') ?? false);
 
-    const handleKeyDown = (e) => {
+    keyDownRef.current = (e) => {
+      if (view !== 'analyze' || showSaveModal || showSequenceModal || urlPromptSide) return;
       if (isTextish(document.activeElement)) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'KeyZ') {
         e.preventDefault();
@@ -653,16 +738,20 @@ export default function Swingstr() {
       if (pDigit) {
         const keyIndex = pDigit[1] === '0' ? 9 : parseInt(pDigit[1], 10) - 1;
         e.preventDefault();
-        setMarkerIndependent(activeScreen, keyIndex, globalTime);
+        setMarkerIndependent(activeScreen, keyIndex, playheadStore.getSnapshot().time);
       } else if (digitMatch && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey) {
         const keyIndex = e.key === '0' ? 9 : parseInt(e.key, 10) - 1;
         e.preventDefault();
         goToMarker(keyIndex);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
   });
+
+  useEffect(() => {
+    const onKeyDown = (e) => keyDownRef.current?.(e);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const libraryBanner = libraryError && videoSavingEnabled() && (
     <div role="alert" className="fixed top-0 inset-x-0 z-[300] bg-red-700 text-white text-sm px-4 py-2 text-center">
@@ -678,33 +767,29 @@ export default function Swingstr() {
     />
   );
 
-  if (view === 'library' && videoSavingEnabled()) {
-    return (
-      <>
-        <StudentLibrary
-          students={students}
-          setStudents={setStudents}
-          editingStudent={editingStudent}
-          setEditingStudent={setEditingStudent}
-          onBack={() => setView('analyze')}
-          onToast={(t) => setToast(t)}
-          isSignedIn={googleAuth.isSignedIn}
-          accessToken={googleAuth.accessToken}
-          onDriveLoad={handleDriveLoad}
-          onOpenVideo={openSavedVideo}
-          inbox={inbox}
-          onOpenInboxClip={openInboxClip}
-        />
-        {libraryBanner}
-        {toastEl}
-      </>
-    );
-  }
+  const showingLibrary = view === 'library' && videoSavingEnabled();
 
   return (
     <>
+    {showingLibrary && (
+      <StudentLibrary
+        students={students}
+        setStudents={setStudents}
+        editingStudent={editingStudent}
+        setEditingStudent={setEditingStudent}
+        onBack={() => setView('analyze')}
+        onToast={(t) => setToast(t)}
+        isSignedIn={googleAuth.isSignedIn}
+        accessToken={googleAuth.accessToken}
+        onDriveLoad={handleDriveLoad}
+        onOpenVideo={openSavedVideo}
+        inbox={inbox}
+        onOpenInboxClip={openInboxClip}
+      />
+    )}
+    <div className={showingLibrary ? 'hidden' : 'contents'}>
     <AnalyzerView
-      onOpenLibrary={() => setView('library')}
+      onOpenLibrary={openLibrary}
       inboxCount={inbox.length}
       layout={layout}
       setLayout={setLayout}
@@ -739,8 +824,7 @@ export default function Swingstr() {
       clearShapes={clearShapes}
       undoLastShape={undoLastShape}
       openSaveModal={() => { if (videoSavingEnabled()) setShowSaveModal(true); }}
-      globalTime={globalTime}
-      globalDuration={globalDuration}
+      playheadStore={playheadStore}
       onGlobalScrub={handleGlobalScrub}
       onTimeUpdate={handleTimeUpdate}
       onPlayStateChange={handlePlayStateChange}
@@ -769,6 +853,8 @@ export default function Swingstr() {
       saveData={saveData}
       setSaveData={setSaveData}
       saveToStudent={saveToStudent}
+      currentSwing={currentSwing}
+      onUpdateExistingSwing={updateCurrentSwing}
       isSignedIn={googleAuth.isSignedIn}
       userEmail={googleAuth.userEmail}
       accessToken={googleAuth.accessToken}
@@ -776,6 +862,7 @@ export default function Swingstr() {
       onSignOut={googleAuth.signOut}
       onDriveLoad={handleDriveLoad}
     />
+    </div>
     <UrlPromptModal
       open={!!urlPromptSide}
       onSubmit={handleUrlSubmit}

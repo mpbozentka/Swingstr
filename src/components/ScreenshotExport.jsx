@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Download, Camera } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Download, Loader2 } from 'lucide-react';
 import { paintExportFrame } from '../utils/videoClipExport';
 import { createExportVideo, seekDecoded, releaseVideo } from '../utils/decodedVideo';
 
@@ -42,6 +42,16 @@ const Choice = ({ options, value, onChange }) => (
 );
 const Label = ({ children }) => <label className="text-xs text-gray-400 font-medium uppercase tracking-wide">{children}</label>;
 
+function buildPanes(captured, ratio, fit) {
+  return captured.map((p) => ({
+    ...p,
+    framing: {
+      fit: ratio === 'original' ? 'contain' : fit,
+      crop: p.viewCrop ?? { x: 0, y: 0, w: 1, h: 1 },
+    },
+  }));
+}
+
 export default function ScreenshotExport({ workflow }) {
   const initial = workflow.sources();
   const [source, setSource] = useState(initial.left?.ready ? 'left' : 'right');
@@ -50,39 +60,78 @@ export default function ScreenshotExport({ workflow }) {
   const [drawings, setDrawings] = useState(true);
   const [title, setTitle] = useState('');
   const [format, setFormat] = useState('png');
-  const [error, setError] = useState('');
-  const [size, setSize] = useState(null);
+  const [captureResult, setCaptureResult] = useState(null);
+  const [errorState, setErrorState] = useState(null);
   const canvas = useRef(null);
 
   // Capture the playheads once when the panel opens so the still matches what
   // was on screen, even if the videos keep playing behind the dialog.
   const [snapshot] = useState(() => ({ left: initial.left?.time, right: initial.right?.time }));
 
+  const captured = captureResult?.source === source ? captureResult.panes : null;
+  const error = errorState?.source === source ? errorState.message : '';
+  const loading = !captured && !error;
+
+  const size = useMemo(() => {
+    if (!captured) return null;
+    const panes = buildPanes(captured, ratio, fit);
+    const { width, height } = screenshotSize(ratio, panes, title);
+    return { width, height };
+  }, [captured, ratio, fit, title]);
+
+  // Effect 1: Decode and snapshot the source video frame(s) ONCE per source
+  // selection onto offscreen canvases, then immediately release the <video>
+  // elements so changing ratio/fit/drawings/title repaints instantaneously.
   useEffect(() => {
     const abort = new AbortController();
     const videos = [];
-    setError('');
     (async () => {
       try {
         const sides = source === 'both' ? ['left', 'right'] : [source];
         const sources = workflow.sources();
-        const panes = sides.map((side) => {
+        const paneSources = sides.map((side) => {
           const s = sources[side];
           if (!s?.ready) throw new Error(`Load a ${side} video first.`);
-          return { ...s, side, framing: { fit: ratio === 'original' ? 'contain' : fit, crop: s.viewCrop ?? { x: 0, y: 0, w: 1, h: 1 } } };
+          return { ...s, side };
         });
-        const { width, height, stacked } = screenshotSize(ratio, panes, title);
-        for (const pane of panes) videos.push(await createExportVideo(pane.src, abort.signal));
-        const times = panes.map((p) => snapshot[p.side] ?? p.time);
+        for (const pane of paneSources) videos.push(await createExportVideo(pane.src, abort.signal));
+        const times = paneSources.map((p) => snapshot[p.side] ?? p.time);
         const frames = await Promise.all(videos.map((v, i) => seekDecoded(v, times[i], abort.signal)));
-        if (abort.signal.aborted || !canvas.current) return;
-        const plan = { width, height, title, panes, paneLabels: {}, annotations: drawings ? 'annotated' : 'clean', preset: stacked ? 'portrait' : 'landscape' };
-        canvas.current.width = width;
-        canvas.current.height = height;
-        paintExportFrame(canvas.current.getContext('2d'), plan, videos, panes.map((p, i) => ({ side: p.side, time: frames[i]?.mediaTime ?? times[i], held: false })), frames);
-        setSize({ width, height });
+        if (abort.signal.aborted) return;
+
+        const panes = paneSources.map((p, i) => {
+          const video = videos[i];
+          const vw = video.videoWidth || p.width;
+          const vh = video.videoHeight || p.height;
+          const offscreen = document.createElement('canvas');
+          offscreen.width = vw;
+          offscreen.height = vh;
+          // Expose videoWidth/videoHeight so paintExportFrame and renderShape
+          // can read dimensions and drawImage directly from the cached canvas.
+          offscreen.videoWidth = vw;
+          offscreen.videoHeight = vh;
+          offscreen.getContext('2d').drawImage(video, 0, 0, vw, vh);
+          return {
+            canvas: offscreen,
+            frame: frames[i],
+            time: frames[i]?.mediaTime ?? times[i],
+            side: p.side,
+            width: p.width || vw,
+            height: p.height || vh,
+            viewCrop: p.viewCrop,
+            mirrored: p.mirrored,
+            drawings: p.drawings,
+            markers: p.markers,
+          };
+        });
+
+        setErrorState(null);
+        setCaptureResult({ source, panes });
       } catch (e) {
-        if (e.name !== 'AbortError') { console.error('Screenshot failed:', e); setError(e.message); }
+        if (e.name !== 'AbortError' && !abort.signal.aborted) {
+          console.error('Screenshot failed:', e);
+          setErrorState({ source, message: e.message });
+        }
       } finally {
         videos.forEach(releaseVideo);
       }
@@ -90,9 +139,36 @@ export default function ScreenshotExport({ workflow }) {
     return () => abort.abort();
     // workflow.sources() is read fresh inside; snapshot is fixed for the panel's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, ratio, fit, drawings, title]);
+  }, [source]);
+
+  // Effect 2: Synchronously re-composite from cached offscreen canvases whenever
+  // framing, annotations, or title change — no video reload or re-seek needed.
+  useEffect(() => {
+    if (!captured || !canvas.current) return;
+    const panes = buildPanes(captured, ratio, fit);
+    const { width, height, stacked } = screenshotSize(ratio, panes, title);
+    const plan = {
+      width,
+      height,
+      title,
+      panes,
+      paneLabels: {},
+      annotations: drawings ? 'annotated' : 'clean',
+      preset: stacked ? 'portrait' : 'landscape',
+    };
+    canvas.current.width = width;
+    canvas.current.height = height;
+    paintExportFrame(
+      canvas.current.getContext('2d'),
+      plan,
+      captured.map((p) => p.canvas),
+      captured.map((p) => ({ side: p.side, time: p.time, held: false })),
+      captured.map((p) => p.frame),
+    );
+  }, [captured, ratio, fit, drawings, title]);
 
   const download = () => {
+    if (!canvas.current) return;
     const ext = format === 'png' ? 'png' : 'jpg';
     const link = document.createElement('a');
     link.download = `swing-screenshot-${Date.now()}.${ext}`;
@@ -161,8 +237,8 @@ export default function ScreenshotExport({ workflow }) {
         {error ? (
           <div role="alert" className="text-center text-red-400 text-sm">{error}</div>
         ) : null}
-        <canvas ref={canvas} className={`max-h-[60vh] max-w-full rounded-lg border border-gray-700 ${error ? 'hidden' : ''}`} />
-        {!error && size && (
+        <canvas ref={canvas} className={`max-h-[60vh] max-w-full rounded-lg border border-gray-700 ${error || loading ? 'hidden' : ''}`} />
+        {!error && !loading && size && (
           <>
             <p className="text-xs text-gray-500">{size.width}×{size.height}</p>
             <button
@@ -174,7 +250,12 @@ export default function ScreenshotExport({ workflow }) {
             </button>
           </>
         )}
-        {!error && !size && <Camera size={48} className="text-gray-500 opacity-30" />}
+        {!error && loading && (
+          <div role="status" aria-live="polite" className="flex flex-col items-center gap-2 text-gray-400">
+            <Loader2 size={32} className="animate-spin text-purple-400" />
+            <span className="text-xs">Capturing frame…</span>
+          </div>
+        )}
       </div>
     </>
   );

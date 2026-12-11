@@ -85,8 +85,7 @@ export default function AnalyzerView({
   clearShapes,
   undoLastShape,
   openSaveModal,
-  globalTime,
-  globalDuration,
+  playheadStore,
   onGlobalScrub,
   onTimeUpdate,
   onPlayStateChange,
@@ -114,6 +113,8 @@ export default function AnalyzerView({
   saveData,
   setSaveData,
   saveToStudent,
+  currentSwing,
+  onUpdateExistingSwing,
   isSignedIn,
   userEmail,
   accessToken,
@@ -167,6 +168,17 @@ export default function AnalyzerView({
     window.addEventListener('pointerup', onUp);
   }, [barScale]);
 
+  const activateLeft = useCallback(() => setActiveScreen('left'), [setActiveScreen]);
+  const activateRight = useCallback(() => setActiveScreen('right'), [setActiveScreen]);
+  const uploadLeft = useCallback((e) => onUpload('left', e), [onUpload]);
+  const uploadRight = useCallback((e) => onUpload('right', e), [onUpload]);
+  const urlUploadLeft = useCallback(() => onUrlUpload('left'), [onUrlUpload]);
+  const urlUploadRight = useCallback(() => onUrlUpload('right'), [onUrlUpload]);
+  const driveUploadLeft = useCallback(() => setDrivePickerSide('left'), []);
+  const driveUploadRight = useCallback(() => setDrivePickerSide('right'), []);
+  const clearLeft = useCallback(() => onClearVideo('left'), [onClearVideo]);
+  const clearRight = useCallback(() => onClearVideo('right'), [onClearVideo]);
+
   return (
     <div
       data-editing-open={editingToolsOpen}
@@ -190,6 +202,8 @@ export default function AnalyzerView({
         saveData={saveData}
         setSaveData={setSaveData}
         onSave={saveToStudent}
+        currentSwing={currentSwing}
+        onUpdateExisting={onUpdateExistingSwing}
       />
 
       <ExportModal
@@ -372,12 +386,12 @@ export default function AnalyzerView({
           lineWidth={lineWidth}
           playbackRate={speed}
           zoomLevel={zooms.left}
-          onActivate={() => setActiveScreen('left')}
-          onUpload={(e) => onUpload('left', e)}
-          onUrlUpload={() => onUrlUpload('left')}
-          onDriveUpload={() => setDrivePickerSide('left')}
+          onActivate={activateLeft}
+          onUpload={uploadLeft}
+          onUrlUpload={urlUploadLeft}
+          onDriveUpload={driveUploadLeft}
           isSignedIn={isSignedIn}
-          onClear={() => onClearVideo('left')}
+          onClear={clearLeft}
           isSynced={sync}
           onScrub={onLinkedScrub}
           onTimeUpdate={onTimeUpdate}
@@ -402,12 +416,12 @@ export default function AnalyzerView({
             lineWidth={lineWidth}
             playbackRate={speed}
             zoomLevel={zooms.right}
-            onActivate={() => setActiveScreen('right')}
-            onUpload={(e) => onUpload('right', e)}
-            onUrlUpload={() => onUrlUpload('right')}
-            onDriveUpload={() => setDrivePickerSide('right')}
+            onActivate={activateRight}
+            onUpload={uploadRight}
+            onUrlUpload={urlUploadRight}
+            onDriveUpload={driveUploadRight}
             isSignedIn={isSignedIn}
-            onClear={() => onClearVideo('right')}
+            onClear={clearRight}
             isSynced={sync}
             onScrub={onLinkedScrub}
             onTimeUpdate={onTimeUpdate}
@@ -460,8 +474,7 @@ export default function AnalyzerView({
             <div className="w-1 h-9 rounded-full bg-white/25 group-hover:bg-white/70 transition-colors" />
           </div>
           <Timeline
-            globalTime={globalTime}
-            globalDuration={globalDuration}
+            playheadStore={playheadStore}
             fps={activeScreen === 'left' ? leftFps : rightFps}
             onScrub={onGlobalScrub}
             activeTrim={activeTrim}

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { frameAt, frameStartTime, frameInfo } from '../utils/agentFrames';
 import { portableDrawings, upsertTemplate, findTemplate } from '../utils/swingAnnotations';
 
@@ -32,9 +32,11 @@ export function useSwingstrControl({
   handleUpload, setUrlSource, saveSwing, setStudents, newId,
   leftFps, rightFps, captureAnnotations, applyAnnotations, paneSwing,
 }) {
+  const handlerRef = useRef(null);
+
   useEffect(() => {
     const desktop = window.swingstrDesktop;
-    if (!desktop?.onControlCommand) return undefined;
+    if (!desktop?.onControlCommand) return;
     const pane = (side = activeScreen) => (side === 'left' ? leftRef : rightRef).current;
     const fpsOf = (side) => (side === 'left' ? leftFps : rightFps);
     // Pane state plus the measured frame rate and the current frame number,
@@ -288,14 +290,21 @@ export function useSwingstrControl({
       await settle();
       return { ok: true };
     };
-    return desktop.onControlCommand(async (name, args) => {
-      const result = await handle(name, args);
-      await settle();
-      return publicResult(result);
-    });
+    handlerRef.current = handle;
   }, [leftRef, rightRef, students, view, layout, sync, activeScreen, tool, color, lineWidth,
     setView, setLayout, setSync, setActiveScreen, setTool, setColor, setLineWidth,
     togglePlay, scrubTo, seek, stepFrames, changeSpeed, openSavedVideo, workflow,
     handleUpload, setUrlSource, saveSwing, setStudents, newId,
     leftFps, rightFps, captureAnnotations, applyAnnotations, paneSwing]);
+
+  useEffect(() => {
+    const desktop = window.swingstrDesktop;
+    if (!desktop?.onControlCommand) return undefined;
+    return desktop.onControlCommand(async (name, args) => {
+      if (!handlerRef.current) throw new Error('Swingstr is not ready yet.');
+      const result = await handlerRef.current(name, args);
+      await settle();
+      return publicResult(result);
+    });
+  }, []);
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { Bookmark, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { DEFAULT_MARKER_LABELS } from '../constants/markers';
 import { frameAt } from '../utils/agentFrames';
@@ -18,9 +18,14 @@ const SIDE_COLORS = { left: '#38bdf8', right: '#f472b6' };
  * offset into that clock, and are only shown when the two are actually linked
  * and synced — unmapped, their timestamps would be meaningless here.
  */
+const EMPTY_PLAYHEAD = { time: 0, duration: 0 };
+const noopSubscribe = () => () => {};
+const getEmptyPlayhead = () => EMPTY_PLAYHEAD;
+
 export default function Timeline({
-  globalTime,
-  globalDuration,
+  playheadStore,
+  globalTime: propTime = 0,
+  globalDuration: propDuration = 0,
   fps,
   onScrub,
   activeTrim,
@@ -37,6 +42,12 @@ export default function Timeline({
   onPrev,
   onNext,
 }) {
+  const snapshot = useSyncExternalStore(
+    playheadStore ? playheadStore.subscribe : noopSubscribe,
+    playheadStore ? playheadStore.getSnapshot : getEmptyPlayhead,
+  );
+  const globalTime = playheadStore ? snapshot.time : propTime;
+  const globalDuration = playheadStore ? snapshot.duration : propDuration;
   const [showSlots, setShowSlots] = useState(false);
 
   const otherSide = activeScreen === 'left' ? 'right' : 'left';

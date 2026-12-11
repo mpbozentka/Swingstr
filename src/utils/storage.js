@@ -114,6 +114,23 @@ export async function loadVideoBlob(videoId) {
   return idbGet(videoId);
 }
 
+export async function loadVideoUrl(videoId) {
+  const desktop = desktopApi();
+  if (!desktop?.getVideoUrl) return null;
+  return (await desktop.getVideoUrl(videoId)) ?? null;
+}
+
+export async function copyLibraryVideo(videoId, sourceRelPath, meta) {
+  if (!videoSavingEnabled()) {
+    throw new Error('Video saving is available only in the desktop app.');
+  }
+  const desktop = desktopApi();
+  if (!desktop?.copyLibraryVideo) {
+    throw new Error('Disk-to-disk video copying is not available.');
+  }
+  return desktop.copyLibraryVideo(videoId, sourceRelPath, meta);
+}
+
 export async function deleteVideoBlob(videoId) {
   const desktop = desktopApi();
   if (desktop?.deleteVideo) {
@@ -227,6 +244,20 @@ export function libraryChangedElsewhere() {
   }
 }
 
+/** Async version of libraryChangedElsewhere() so synced folders never block the UI. */
+export async function checkLibraryChangedElsewhere() {
+  if (!videoSavingEnabled()) return false;
+  const desktop = desktopApi();
+  if (desktop?.libraryChangedSinceLoadAsync) {
+    try {
+      return Boolean(await desktop.libraryChangedSinceLoadAsync());
+    } catch {
+      return false;
+    }
+  }
+  return libraryChangedElsewhere();
+}
+
 export function libraryInfo() {
   const desktop = desktopApi();
   if (!videoSavingEnabled() || !desktop?.libraryInfo) return null;
@@ -259,6 +290,12 @@ export async function loadInboxVideo(name) {
   const result = await desktopApi().loadInboxVideo(name);
   const type = /\.mov$/i.test(name) ? 'video/quicktime' : /\.webm$/i.test(name) ? 'video/webm' : 'video/mp4';
   return new File([result.buffer], name, { type });
+}
+
+export async function loadInboxVideoUrl(name) {
+  const desktop = desktopApi();
+  if (!desktop?.getInboxVideoUrl) return null;
+  return (await desktop.getInboxVideoUrl(name)) ?? null;
 }
 
 export async function removeInboxVideo(name) {
