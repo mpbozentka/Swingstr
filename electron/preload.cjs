@@ -2,6 +2,17 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('swingstrDesktop', {
   enabled: true,
+  swingChat: ipcRenderer.sendSync('swing-chat-enabled') ? {
+    send: (text) => ipcRenderer.invoke('swing-chat-send', text),
+    stop: () => ipcRenderer.invoke('swing-chat-stop'),
+    reset: () => ipcRenderer.invoke('swing-chat-reset'),
+    answer: (id, allow) => ipcRenderer.invoke('swing-chat-answer', id, allow),
+    onEvent: (callback) => {
+      const listener = (_event, data) => callback(data)
+      ipcRenderer.on('swing-chat-event', listener)
+      return () => ipcRenderer.removeListener('swing-chat-event', listener)
+    },
+  } : null,
   saveExport: (payload) => ipcRenderer.invoke('save-export', payload),
   onControlCommand: (callback) => {
     const listener = async (_event, command) => {

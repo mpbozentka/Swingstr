@@ -6,6 +6,8 @@ import { toolDefinitions } from './tools.mjs';
 import { callControl } from './transport.mjs';
 
 const socketPath = process.env.SWINGSTR_SOCKET || path.join(homedir(), 'Library', 'Application Support', 'Swingstr', 'control', 'bridge.sock');
+// Set by the in-app chat, whose commands can wait for the user to approve them.
+const extraWait = Number(process.env.SWINGSTR_EXTRA_WAIT_MS) || 0;
 const server = new McpServer({ name: 'swingstr', version: '0.2.0' });
 // Tools that replace drawings, checkpoints or saved data.
 const DESTRUCTIVE = new Set(['open_swing', 'update_shape', 'save_annotations', 'load_annotations', 'save_template', 'apply_template']);
@@ -16,7 +18,7 @@ for (const [name, tool] of Object.entries(toolDefinitions)) {
     annotations: { readOnlyHint: Boolean(tool.readOnly), destructiveHint: DESTRUCTIVE.has(name), openWorldHint: false },
   }, async (args) => {
     try {
-      const result = await callControl(socketPath, name, args);
+      const result = await callControl(socketPath, name, args, { extraWait });
       if (typeof result?.dataUrl === 'string') {
         const { dataUrl, ...metadata } = result;
         return { content: [

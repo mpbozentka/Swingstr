@@ -15,6 +15,7 @@ import {
   Check,
   SlidersHorizontal,
   Menu,
+  MessageCircle,
 } from 'lucide-react';
 import { Button } from './ui/Button';
 import ScreenPane from './ScreenPane';
@@ -51,6 +52,9 @@ function readBarScale() {
 export default function AnalyzerView({
   onOpenLibrary,
   inboxCount = 0,
+  chatOpen = false,
+  onToggleChat = null,
+  chatPanel = null,
   workflow,
   layout,
   setLayout,
@@ -341,6 +345,16 @@ export default function AnalyzerView({
           )}
         </div>
         <div className="flex items-center gap-3">
+          {onToggleChat && (
+            <button
+              onClick={onToggleChat}
+              aria-expanded={chatOpen}
+              aria-controls="swing-chat"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border ${chatOpen ? 'bg-purple-950 text-purple-300 border-purple-600/50' : 'bg-gray-800 text-gray-300 border-gray-700 hover:bg-gray-700'}`}
+            >
+              <MessageCircle size={14} />Swing chat
+            </button>
+          )}
           <GoogleAuthButton
             isSignedIn={isSignedIn}
             userEmail={userEmail}
@@ -525,6 +539,7 @@ export default function AnalyzerView({
           </div>
         </div>
       </main>
+      {chatPanel}
       </div>
     </div>
   );

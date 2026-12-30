@@ -9,7 +9,8 @@ const LIMIT = 16 * 1024 * 1024;
 
 // A Unix socket is accessible only to the current OS user. No TCP port,
 // browser Origin, bearer token, or public-site endpoint is involved.
-export async function startControlServer(socketPath, dispatch) {
+// extraWait allows for commands that first wait on a person's approval.
+export async function startControlServer(socketPath, dispatch, { extraWait = 0 } = {}) {
   const existing = await lstat(socketPath).catch(() => null);
   if (existing) {
     if (!existing.isSocket() || existing.uid !== process.getuid()) throw new Error('Unexpected file at the Swingstr control socket path.');
@@ -41,7 +42,7 @@ export async function startControlServer(socketPath, dispatch) {
         if (socket.destroyed) return;
         try {
           const { name, args } = JSON.parse(input.slice(0, end));
-          socket.setTimeout(timeoutFor(name) + 5000);
+          socket.setTimeout(timeoutFor(name) + extraWait + 5000);
           const result = await dispatch(name, validateCommand(name, args));
           socket.end(JSON.stringify({ result }) + '\n');
         } catch (error) {
@@ -59,13 +60,13 @@ export async function startControlServer(socketPath, dispatch) {
   return server;
 }
 
-export function callControl(socketPath, name, args = {}) {
+export function callControl(socketPath, name, args = {}, { extraWait = 0 } = {}) {
   return new Promise((resolve, reject) => {
     const socket = connect(socketPath);
     socket.setEncoding('utf8');
     let input = '';
     const fail = (error) => { socket.destroy(); reject(error); };
-    socket.setTimeout(timeoutFor(name) + 5000, () => fail(new Error('Swingstr command timed out.')));
+    socket.setTimeout(timeoutFor(name) + extraWait + 5000, () => fail(new Error('Swingstr command timed out.')));
     socket.on('error', (error) => fail(new Error(`Cannot connect to Swingstr. Open the desktop app first. (${error.code})`)));
     socket.on('connect', () => socket.write(JSON.stringify({ name, args }) + '\n'));
     socket.on('data', (chunk) => {

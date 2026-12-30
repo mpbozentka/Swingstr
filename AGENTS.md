@@ -44,6 +44,14 @@ as well as the Save control, hide the website's student library, and preserve
 existing device data. Temporary analysis and user-initiated exports remain
 available on the website.
 
+## Swing chat stays off the website
+
+Mitchell requires that the public can never use his Claude subscription
+(2026-12-30). The swing chat runs only in the desktop app, through the Claude
+Code sign-in on that Mac, and only when that Mac's `settings.json` has
+`"swingChat": true`. Never add a server route, key, token or sign-in for it to
+the website, and keep it off by default for anyone else who runs the app.
+
 ## Desktop app stays current
 
 Mitchell requires every change to apply to the desktop app too (2026-11-02).
