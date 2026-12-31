@@ -92,6 +92,27 @@ Open http://localhost:5173.
 
 To review a swing on the website, choose **Upload File** or drag a compatible video onto a pane. Use single or split screen, select a drawing tool, and use the bottom playback controls. Open **Show editing tools** for segment selection and comparison alignment. Use **Export swing sequence or video clip** to download the result. Supported video codecs and recording formats depend on the browser.
 
+### Optional: Swing chat (desktop app)
+
+A chat panel beside the video that can look at the swing on screen, answer
+questions, and run Swingstr's own controls: scrub, mark checkpoints, draw,
+compare and export. It's off by default and never part of the website.
+
+It runs your own installed copy of [Claude Code](https://code.claude.com/docs),
+using the account you signed in to there. Swingstr doesn't ask for or store a
+key or sign-in, and usage counts toward that account's limits.
+
+1. Install Claude Code, run `claude` once in Terminal and sign in.
+2. Quit Swingstr, then add `"swingChat": true` to
+   `~/Library/Application Support/Swingstr/settings.json` (create the file as
+   `{ "swingChat": true }` if it doesn't exist).
+3. Open Swingstr and choose **Swing chat** at the top right.
+
+Claude can use Swingstr's named commands only: no shell, file or web access.
+Saving to the library, opening a file or link, and anything that would clear
+drawings waits for you to choose **Allow**. Conversations aren't kept after
+Swingstr closes.
+
 ### Optional: Google Drive
 
 Basic local-file analysis needs no account or keys. To open videos from your own Google Drive:
@@ -163,10 +184,11 @@ Swingstr/
 
 ## 🔒 Privacy
 
-Swingstr is built so student data never leaves the coach's device unless the coach exports or shares it.
+Swingstr is built so student data never leaves the coach's device unless the coach exports or shares it, or turns on the optional swing chat.
 
 - The website analyzes videos in the browser. Nothing is uploaded to a Swingstr server, and the website does not save videos or student records.
 - The desktop app keeps student profiles, notes and saved swings in `~/Documents/Swingstr Library` on your own computer.
+- The optional swing chat sends what Claude looks at to Anthropic under your own account: video frames, drawings, and any student names, swing labels and notes it reads. Email addresses and phone numbers in the profile fields are left out. The chat is off unless you turn it on.
 - Google Drive access is optional and uses your own OAuth client ID from `.env`, which is never committed.
 - This repository contains no student videos, names or records. `.gitignore` and `.vercelignore` exclude video files, `students.json` and the local library, so please keep it that way in pull requests.
 

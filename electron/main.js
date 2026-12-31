@@ -11,6 +11,7 @@ import process from 'node:process'
 import { saveExportOutput } from './exportOutput.mjs'
 import { randomUUID } from 'node:crypto'
 import { startControlServer, timeoutFor } from '../mcp/transport.mjs'
+import { APPROVAL_WAIT, SwingChat } from './swingChat.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..')
@@ -321,6 +322,8 @@ function sendFile(req, res, filePath) {
 let mainWindow = null
 let server = null
 let controlServer = null
+let chatServer = null
+let swingChat = null
 const pendingCommands = new Map()
 
 const LOADABLE_VIDEO = /\.(mp4|m4v|mov|webm)$/i
@@ -494,7 +497,56 @@ function createWindow() {
   mainWindow.loadURL(`http://127.0.0.1:${PORT}`)
 }
 
+// The chat is off unless this Mac's settings.json has "swingChat": true. It
+// runs the owner's own Claude Code sign-in, so it isn't offered by default.
+function swingChatEnabled() {
+  return readSettings().swingChat === true
+}
+
+function createSwingChat(controlDir) {
+  const socketPath = path.join(controlDir, 'chat.sock')
+  swingChat = new SwingChat({
+    dispatch: dispatchControl,
+    emit: (event) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send('swing-chat-event', event)
+    },
+    cwd: path.join(app.getPath('userData'), 'chat'),
+    // Electron doubles as the Node runtime, which Finder-launched apps can't
+    // otherwise find.
+    mcpConfig: { mcpServers: { swingstr: {
+      type: 'stdio',
+      command: process.execPath,
+      args: [path.join(ROOT, 'mcp', 'server.mjs')],
+      env: { ELECTRON_RUN_AS_NODE: '1', SWINGSTR_SOCKET: socketPath, SWINGSTR_EXTRA_WAIT_MS: String(APPROVAL_WAIT) },
+    } } },
+  })
+  return startControlServer(socketPath, (name, args) => swingChat.command(name, args), { extraWait: APPROVAL_WAIT })
+}
+
+function registerSwingChat() {
+  ipcMain.on('swing-chat-enabled', (event) => { event.returnValue = swingChatEnabled() })
+  const handle = (channel, action) => ipcMain.handle(channel, (event, ...args) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('Unknown chat sender.')
+    if (!swingChat) throw new Error('The swing chat is not available.')
+    return action(...args)
+  })
+  // Expected failures come back as text; a thrown error would reach the
+  // panel wrapped in Electron's own wording.
+  handle('swing-chat-send', (text) => {
+    try {
+      swingChat.send(text)
+      return {}
+    } catch (error) {
+      return { error: error.message }
+    }
+  })
+  handle('swing-chat-stop', () => swingChat.stop())
+  handle('swing-chat-reset', () => swingChat.reset())
+  handle('swing-chat-answer', (id, allow) => swingChat.answer(id, allow))
+}
+
 function registerIpc() {
+  registerSwingChat()
   ipcMain.handle('save-export', async (event, payload) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('Unknown export sender.');
     return saveExportOutput(payload, {
@@ -841,6 +893,7 @@ if (!gotLock) {
       const controlDir = path.join(app.getPath('userData'), 'control')
       mkdirSync(controlDir, { recursive: true, mode: 0o700 })
       controlServer = await startControlServer(path.join(controlDir, 'bridge.sock'), dispatchControl)
+      if (swingChatEnabled()) chatServer = await createSwingChat(controlDir)
     } catch (error) {
       console.error('[swingstr] local control unavailable:', error.message)
     }
@@ -852,6 +905,8 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => {
     if (controlServer) controlServer.close()
+    swingChat?.reset()
+    if (chatServer) chatServer.close()
     for (const pending of pendingCommands.values()) {
       clearTimeout(pending.timer)
       pending.reject(new Error('Swingstr closed.'))

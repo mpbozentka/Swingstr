@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import StudentLibrary from './components/StudentLibrary';
 import AnalyzerView from './components/AnalyzerView';
 import Toast from './components/Toast';
+import SwingChat, { swingChatAvailable } from './components/SwingChat';
 import UrlPromptModal from './components/UrlPromptModal';
 import { NEW_STUDENT } from './components/SaveModal';
 
@@ -27,6 +28,7 @@ const newId = () =>
 
 export default function Swingstr() {
   const [view, setView] = useState('analyze');
+  const [chatOpen, setChatOpen] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [showSequenceModal, setShowSequenceModal] = useState(false);
   const [layout, setLayout] = useState('single');
@@ -790,6 +792,9 @@ export default function Swingstr() {
     <div className={showingLibrary ? 'hidden' : 'contents'}>
     <AnalyzerView
       onOpenLibrary={openLibrary}
+      chatOpen={chatOpen}
+      onToggleChat={swingChatAvailable() ? () => setChatOpen((open) => !open) : null}
+      chatPanel={swingChatAvailable() && <SwingChat open={chatOpen} onClose={() => setChatOpen(false)} />}
       inboxCount={inbox.length}
       layout={layout}
       setLayout={setLayout}
